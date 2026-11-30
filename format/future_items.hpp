@@ -131,8 +131,8 @@ struct scene_item : public item
         motor::scene::animation_clip_node_mtr_t node;
         motor::wire::os_float_mtr_t weight;
     };
-
-    motor::vector< animation_data > animations;
+    using animations_t = motor::vector< animation_data > ;
+    animations_t animations;
 
     using time_range_t = std::pair< motor::math::time_ms_t, motor::math::time_ms_t > ;
     // during import, this is the min of all keyframe times
