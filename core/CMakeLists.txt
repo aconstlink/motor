@@ -8,6 +8,7 @@ set( sources
     "document.hpp"
     "id_registry.hpp"
     "dummy.cpp"
+    "timed_state_machine.hpp"
     )
 
 
