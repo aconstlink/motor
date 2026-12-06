@@ -17,6 +17,198 @@
 namespace motor::core
 {
 
+template < typename S, typename R >
+class timed_state_machine
+{
+    static_assert( std::is_enum_v< S >, "State must be an enum type" );
+    static_assert( std::is_enum_v< R >, "Result must be an enum type" );
+
+    using this_t_ = timed_state_machine< S, R >;
+    motor_this_typedefs( this_t_ );
+
+  public:
+
+    using time_ms_t = std::uint64_t;
+    using action_t = std::function< void_t( void_t ) >;
+    using state_t = S;
+    using result_t = R;
+
+  public:
+
+    enum class funk_type
+    {
+        enter,
+        leave,
+        update,
+
+        // designed to be used with
+        // timeline scratching. if the time
+        // goes backwards via a timeline, the
+        // next state may not be reachable anymore.
+        // so this will become == true
+        // this basically means, go to your failed
+        // state
+        time_slip
+    };
+
+    struct state_funk_params
+    {
+        state_t cur_state;
+        funk_type call_type;
+    };
+    using state_funk_t = std::function< result_t( state_funk_params const & ) >;
+
+  private:
+
+    struct timed_state
+    {
+        state_t s;
+        time_ms_t dur;
+    };
+    using timed_state_t = timed_state;
+    using timed_states_t = motor::vector< timed_state_t >;
+    timed_states_t _states;
+
+    // a -> b
+    // if result is met and duration
+    // of current state has passed
+    struct transition
+    {
+        state_t a;
+        state_t b;
+        result_t r;
+    };
+    using transition_t = transition;
+    using transitions_t = motor::vector< transition_t >;
+    transitions_t _transitions;
+
+    time_ms_t _now = 0;
+    time_ms_t _entered_at = 0;
+
+    time_ms_t _beg_ms = 0;
+    time_ms_t _max_ms = 0;
+
+    size_t _state_id = size_t( 0 );
+
+  public:
+
+    timed_state_machine( time_ms_t const begin_ms = 0 ) noexcept : _beg_ms( begin_ms ) {}
+
+    // the first state added is the init state
+    // the funk is called per funk_type. @see funk_type
+    // it goes like so: enter -> update -> leave
+    // the result is always checked if a transition is met
+    // if no transition exists, the state machine stays in its current state
+    void_t add_state( state_t const s, time_ms_t const dur ) noexcept
+    {
+        size_t i = size_t( -1 );
+        while( ++i < _states.size() && s != _states[ i ].s );
+        if( i == _states.size() )
+        {
+            if( i == 0 ) _state_id = 0;
+            _states.emplace_back( this_t::timed_state{ s, dur } );
+            return;
+        }
+        _states[ i ].dur = dur;
+        _max_ms += dur;
+    }
+
+    // this transition is made if the user function returns res on leave.
+    void_t add_transition( state_t const from, state_t const to, result_t const res ) noexcept
+    {
+        size_t i = size_t( -1 );
+        while( ++i < _transitions.size() &&
+               !( _transitions[ i ].a == from && _transitions[ i ].b == to &&
+                   _transitions[ i ].r == res ) );
+
+        if( i != _transitions.size() ) return;
+
+        _transitions.emplace_back( this_t::transition_t{ from, to, res } );
+    }
+
+    // At most one timeout per advancing tick, so a new clip gets its full duration.
+    bool_t update( time_ms_t scene_ms, state_funk_t funk ) noexcept
+    {
+        auto const & timed = this_t::get_timed_state();
+
+        if( scene_ms < _entered_at )
+        {
+            return this_t::do_state_change(
+                funk( { .cur_state = timed.s, .call_type = funk_type::time_slip } ) );
+        }
+
+        auto const ms_in_state = scene_ms - _entered_at;
+
+        // do enter/leave
+        if( ms_in_state >= timed.dur )
+        {
+            _entered_at = scene_ms;
+
+            // leave the current state first
+            auto changed = this_t::do_state_change(
+                funk( { .cur_state = timed.s, .call_type = funk_type::leave } ) );
+
+            // call enter for new state
+            if( changed )
+            {
+                funk( { .cur_state = timed.s, .call_type = funk_type::enter } ) ;
+            }
+
+            return changed;
+        }
+
+        funk( { .cur_state = timed.s, .call_type = funk_type::update } ) ;
+
+        return true ;
+        
+    }
+
+  private:
+
+    this_t::time_ms_t duration( void_t ) const noexcept
+    {
+        assert( _state_id < _states.size() && "no states added" );
+        return _states[ _state_id ].dur;
+    }
+
+    this_t::timed_state const & get_timed_state( void_t ) const noexcept
+    {
+        assert( _state_id != size_t( -1 ) && "init state first, use add_state for example" );
+        return _states[ _state_id ];
+    }
+
+    state_t state( void_t ) const noexcept
+    {
+        assert( _state_id != size_t( -1 ) && "init state first, use add_state for example" );
+        return _states[ _state_id ].s;
+    }
+
+    bool_t do_state_change( result_t const res ) noexcept
+    {
+        assert( _state_id < _states.size() && "no state was added" );
+
+        auto const & timed = this_t::get_timed_state();
+
+        size_t i = size_t( -1 );
+        while( ++i < _transitions.size() &&
+               !( _transitions[ i ].a == timed.s && _transitions[ i ].r == res ) );
+
+        if( i == _transitions.size() ) return false;
+
+        auto const new_state = _transitions[ i ].b;
+
+        size_t j = size_t( -1 );
+        while( ++j < _states.size() && _states[ j ].s != new_state );
+
+        if( j == _states.size() ) return false;
+
+        _state_id = j;
+
+        return true;
+    }
+};
+
+#if 0
 // will init with the first state of S
 template < typename S >
 class timed_state_machine
@@ -48,7 +240,7 @@ class timed_state_machine
     };
     using timed_state_t = timed_state;
     using timed_states_t = motor::vector< timed_state_t >;
-    timed_states_t _timed_states;
+    timed_states_t _states;
 
     // a -> b
     // stays in t for dur
@@ -72,8 +264,8 @@ class timed_state_machine
     {
         {
             size_t i = size_t( -1 );
-            while( ++i < _timed_states.size() && _timed_states[ i ].s != state );
-            assert( i != _timed_states.size() && "state must exist" );
+            while( ++i < _states.size() && _states[ i ].s != state );
+            assert( i != _states.size() && "state must exist" );
 
             _state_id = i;
         }
@@ -90,8 +282,8 @@ class timed_state_machine
 
     this_t::time_ms_t duration( void_t ) const noexcept
     {
-        assert( _state_id < _timed_states.size() && "no states added" );
-        return _timed_states[ _state_id ].dur;
+        assert( _state_id < _states.size() && "no states added" );
+        return _states[ _state_id ].dur;
     }
 
   public:
@@ -123,15 +315,15 @@ class timed_state_machine
     void_t add_state( state_t const s, time_ms_t const dur ) noexcept
     {
         size_t i = size_t( -1 );
-        while( ++i < _timed_states.size() && s != _timed_states[ i ].s );
-        if( i == _timed_states.size() )
+        while( ++i < _states.size() && s != _states[ i ].s );
+        if( i == _states.size() )
         {
             if( i == 0 ) _state_id = 0;
-            _timed_states.emplace_back( this_t::timed_state{ s, dur } );
+            _states.emplace_back( this_t::timed_state{ s, dur } );
             return;
         }
 
-        _timed_states[ i ].dur = dur;
+        _states[ i ].dur = dur;
     }
 
     void_t add_transition( state_t const from, state_t const to ) noexcept
@@ -148,27 +340,23 @@ class timed_state_machine
     state_t state( void_t ) const noexcept
     {
         assert( _state_id != size_t( -1 ) && "init state first, use add_state for example" );
-        return _timed_states[ _state_id ].s;
+        return _states[ _state_id ].s;
     }
 
     // A requested transition starts at the last known scene time.
     bool_t transition_state_to( state_t const target ) noexcept
     {
         if( ( _now - _entered_at ) <= this_t::duration() ) return false;
+
         if( this_t::state() == target ) return false;
 
         size_t i = size_t( -1 );
         while( ++i < _transitions.size() &&
                !( _transitions[ i ].a == this_t::state() && _transitions[ i ].b == target ) );
 
-        if( i == _transitions.size() )
-        {
-            motor::log::global_t::warning( "[timed_state_manager] : transition does not exist" );
-            return false;
-        }
+        if( i == _transitions.size() ) return false;
 
         this_t::change_state( target );
-
         return true;
     }
 
@@ -182,4 +370,5 @@ class timed_state_machine
         _now = scene_ms;
     }
 };
+#endif
 } // namespace motor::core
