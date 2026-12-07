@@ -35,7 +35,7 @@ class timed_state_machine
 
   public:
 
-    enum class funk_type
+    enum class call_state
     {
         enter,
         leave,
@@ -54,7 +54,7 @@ class timed_state_machine
     struct state_funk_params
     {
         state_t cur_state;
-        funk_type call_type;
+        call_state call_type;
     };
     using state_funk_t = std::function< result_t( state_funk_params const & ) >;
 
@@ -90,12 +90,14 @@ class timed_state_machine
 
     size_t _state_id = size_t( 0 );
 
+    bool_t _is_state_initialized = false;
+
   public:
 
     timed_state_machine( time_ms_t const begin_ms = 0 ) noexcept : _beg_ms( begin_ms ) {}
 
     // the first state added is the init state
-    // the funk is called per funk_type. @see funk_type
+    // the funk is called per call_state. @see call_state
     // it goes like so: enter -> update -> leave
     // the result is always checked if a transition is met
     // if no transition exists, the state machine stays in its current state
@@ -129,38 +131,47 @@ class timed_state_machine
     // At most one timeout per advancing tick, so a new clip gets its full duration.
     bool_t update( time_ms_t scene_ms, state_funk_t funk ) noexcept
     {
-        auto const & timed = this_t::get_timed_state();
+
+        auto cur_state = this_t::state();
 
         if( scene_ms < _entered_at )
         {
             return this_t::do_state_change(
-                funk( { .cur_state = timed.s, .call_type = funk_type::time_slip } ) );
+                funk( { .cur_state = cur_state, .call_type = call_state::time_slip } ) );
+        }
+
+        if( !_is_state_initialized )
+        {
+            _is_state_initialized = true;
+            funk( { .cur_state = cur_state, .call_type = call_state::enter } );
         }
 
         auto const ms_in_state = scene_ms - _entered_at;
 
         // do enter/leave
-        if( ms_in_state >= timed.dur )
+        if( ms_in_state >= this_t::duration() )
         {
             _entered_at = scene_ms;
 
             // leave the current state first
             auto changed = this_t::do_state_change(
-                funk( { .cur_state = timed.s, .call_type = funk_type::leave } ) );
+                funk( { .cur_state = cur_state, .call_type = call_state::leave } ) );
+
+            // update the state
+            cur_state = this_t::state();
 
             // call enter for new state
             if( changed )
             {
-                funk( { .cur_state = timed.s, .call_type = funk_type::enter } ) ;
+                funk( { .cur_state = cur_state, .call_type = call_state::enter } );
             }
 
             return changed;
         }
 
-        funk( { .cur_state = timed.s, .call_type = funk_type::update } ) ;
+        funk( { .cur_state = cur_state, .call_type = call_state::update } );
 
-        return true ;
-        
+        return true;
     }
 
   private:
