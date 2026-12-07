@@ -448,6 +448,7 @@ motor::format::future_item_t motor_module::export_to( motor::io::location_cref_t
                         auto * ani = doc.allocate_node( rapidxml::node_element, "animation" ) ;
                         {
                             ani->append_attribute( doc.allocate_attribute( "name", doc.allocate_string( a.name.c_str() ) ) ) ;
+                            if( !a.object.empty() ) ani->append_attribute( doc.allocate_attribute( "object", doc.allocate_string( a.object.c_str() ) ) ) ;
                         }
 
                         for( auto const & f : a.frames )

@@ -9,6 +9,7 @@
 #include <motor/graphics/frontend/gen4/frontend.hpp>
 
 #include <motor/format/future_item.hpp>
+#include <motor/format/motor/motor_structs.h>
 #include <motor/format/module_registry.hpp>
 
 #include <motor/io/database.h>
@@ -39,7 +40,7 @@ namespace motor
         private:
 
             motor::io::location_t ss_loc ;
-            motor::io::database_mtr_t _db ;
+            motor::io::database_mtr_t _db = nullptr ;
             motor::format::module_registry_mtr_t _mod_reg ;
 
             struct sprite_sheet
@@ -52,6 +53,7 @@ namespace motor
                 // only the image data is actually required.
                 motor::graphics::image_object_mtr_t img ;
                 bool_t img_configured ;
+                size_t layer = size_t(-1) ;
 
                 // image dimensions
                 motor::math::vec2ui_t dims ;
@@ -61,6 +63,9 @@ namespace motor
                     motor::string_t name ;
                     size_t bound_idx = size_t(-1) ;
                     size_t pivot_idx = size_t(-1) ;
+                    using stored_sprite_t = motor::format::motor_document_t::sprite_sheet_t::sprite_t ;
+                    stored_sprite_t::collision_t collision{} ;
+                    motor::vector< stored_sprite_t::hit_t > stored_hits ;
                     size_t hit_idx = size_t(-1) ;
                     size_t damage_idx = size_t(-1) ;
                 };
@@ -77,6 +82,7 @@ namespace motor
                 struct animation
                 {
                     motor::string_t name ;
+                    motor::string_t object ;
                     motor::vector< animation_frame > frames ;
                 };
                 motor_typedef( animation ) ;
@@ -124,18 +130,15 @@ namespace motor
             motor::vector< sprite_sheet_t > _sprite_sheets ;
             int_t _cur_item = 0 ;
 
-            int_t _pixel_ratio ;
+            float_t _pixel_ratio = 1.0f ;
+            bool_t _image_hovered = false ;
             motor::math::vec2i_t _cur_pixel ;
             
-            motor::math::vec2f_t _screen_pos_image ;
-            motor::math::vec2f_t _cur_mouse ;
-            motor::math::vec2i_t _cr_mouse ;
-
             // content region dimensions
             motor::math::vec2f_t _crdims ;
 
-            // offset from window orig to content region
-            motor::math::vec2ui_t _croff ;
+            // upper-left corner of the image viewport in screen coordinates
+            motor::math::vec2f_t _croff ;
 
             this_t::mode _cur_mode = this_t::mode::bounds ;
             size_t _cur_hovered = size_t(-1) ;

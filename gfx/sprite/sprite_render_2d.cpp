@@ -324,6 +324,7 @@ sprite_render_2d::this_ref_t sprite_render_2d::init( motor::string_cref_t name, 
                         output.pos = mul( output.pos, u_world ) ;
                         output.pos = mul( output.pos, u_view ) ;
                         output.pos = mul( output.pos, u_proj ) ;
+                        output.pos.z = 0.5f * ( output.pos.z + output.pos.w ) ;
                         
                         // test with full screen quad
                         //output.pos = float4( sign( input.in_pos ), 0.0, 1.0 ) ;

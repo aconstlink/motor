@@ -16,20 +16,57 @@
 
 #include <motor/math/vector/vector2.hpp>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
 using namespace motor::tool ;
 
 struct sprite_editor::sprite_render_pimpl
 {
     bool_t initialized = false ;
+    bool_t renderer_configured = false ;
     motor::graphics::framebuffer_object_t fb ;
     motor::gfx::sprite_render_2d_t sr ;
     motor::gfx::generic_camera_t cam ;
     motor::graphics::image_object_t sheets ;
 
     motor::graphics::image_t::dims_t dims ;
+    std::chrono::steady_clock::time_point last_tick = std::chrono::steady_clock::now() ;
+    double preview_ms = 0.0 ;
 
     motor::graphics::state_object_t so ;
 };
+
+namespace
+{
+    template< typename Frames, typename Selection >
+    size_t preview_frame( Frames const & frames, Selection const & selected,
+        bool const use_selection, size_t const elapsed_ms ) noexcept
+    {
+        auto const count = use_selection ? selected.size() : frames.size() ;
+        auto index = [&]( size_t i ) { return use_selection ? selected[i] : i ; } ;
+        size_t duration = 0 ;
+        size_t first = size_t(-1) ;
+        for( size_t i = 0; i < count; ++i )
+        {
+            auto const idx = index( i ) ;
+            if( idx >= frames.size() ) continue ;
+            if( first == size_t(-1) ) first = idx ;
+            duration += frames[idx].duration ;
+        }
+        if( duration == 0 ) return first ;
+        size_t t = elapsed_ms % duration ;
+        for( size_t i = 0; i < count; ++i )
+        {
+            auto const idx = index( i ) ;
+            if( idx >= frames.size() ) continue ;
+            if( t < frames[idx].duration ) return idx ;
+            t -= frames[idx].duration ;
+        }
+        return first ;
+    }
+}
 
 //********************************************************************************************
 sprite_editor::sprite_editor( void_t ) noexcept 
@@ -57,6 +94,7 @@ sprite_editor::sprite_editor( motor::io::database_mtr_safe_t db ) noexcept
 //********************************************************************************************
 sprite_editor::sprite_editor( this_rref_t rhv ) noexcept 
 {
+    ss_loc = std::move( rhv.ss_loc ) ;
     _db = motor::move( rhv._db ) ;
     _sprite_sheets = std::move( rhv._sprite_sheets ) ;
     _loads = std::move( rhv._loads ) ;
@@ -67,6 +105,13 @@ sprite_editor::sprite_editor( this_rref_t rhv ) noexcept
 //********************************************************************************************
 sprite_editor::this_ref_t sprite_editor::operator = ( this_rref_t rhv ) noexcept
 {
+    if( this == &rhv ) return *this ;
+    for( auto & ss : _sprite_sheets ) motor::memory::release_ptr( ss.img ) ;
+    motor::memory::release_ptr( _db ) ;
+    _cur_item = 0 ;
+    _cur_sel_box = _cur_sel_ani = _cur_sel_frame = _cur_hovered_frame = _cur_hovered_frame_rel = size_t(-1) ;
+    _pivot_ani_frame_sel.clear() ;
+    ss_loc = std::move( rhv.ss_loc ) ;
     _db = motor::move( rhv._db ) ;
     _sprite_sheets = std::move( rhv._sprite_sheets ) ;
     _loads = std::move( rhv._loads ) ;
@@ -116,6 +161,8 @@ void_t sprite_editor::store( motor::io::database_mtr_safe_t db ) noexcept
     {
         motor::format::motor_document_t::sprite_sheet_t ss ;
         ss.name = tss.name ;
+        if( !tss.hits.empty() || !tss.damages.empty() )
+            motor::log::global::warning( "[Sprite Editor] : sheet-wide Hit/Damage edits are not saved: " + tss.name ) ;
 
         {
                 motor::format::motor_document_t::sprite_sheet_t::image_t img ;
@@ -128,6 +175,8 @@ void_t sprite_editor::store( motor::io::database_mtr_safe_t db ) noexcept
         {
             motor::format::motor_document_t::sprite_sheet_t::sprite_t sp ;
             sp.name = ts.name ;
+            sp.collision = ts.collision ;
+            sp.hits = ts.stored_hits ;
             sp.animation.rect = tss.bounds[ ts.bound_idx ] ;
             sp.animation.pivot = tss.anim_pivots[ ts.pivot_idx ] ;
 
@@ -138,6 +187,7 @@ void_t sprite_editor::store( motor::io::database_mtr_safe_t db ) noexcept
         {
             motor::format::motor_document_t::sprite_sheet_t::animation_t ani ;
             ani.name = ta.name ;
+            ani.object = ta.object ;
 
             for( auto const & tf : ta.frames )
             {
@@ -156,7 +206,7 @@ void_t sprite_editor::store( motor::io::database_mtr_safe_t db ) noexcept
     auto item = _mod_reg->export_to( ss_loc, db, 
         motor::shared( motor::format::motor_item_t( std::move( doc ) ) ) ) ;
 
-    item.get() ;
+    motor::memory::release_ptr( item.get() ) ;
 }
 
 //********************************************************************************************
@@ -196,12 +246,14 @@ void_t sprite_editor::on_update( void_t ) noexcept
             {
                 iter->dims = motor::math::vec2ui_t( img.get_dims() ) ;
 
+                motor::memory::release_ptr( iter->img ) ;
                 iter->img = motor::shared( std::move( motor::graphics::image_object_t( iter->name, std::move( img ) )
                     .set_wrap( motor::graphics::texture_wrap_mode::wrap_s, motor::graphics::texture_wrap_type::clamp_border )
                     .set_wrap( motor::graphics::texture_wrap_mode::wrap_t, motor::graphics::texture_wrap_type::clamp_border )
                     .set_filter( motor::graphics::texture_filter_mode::min_filter, motor::graphics::texture_filter_type::nearest )
                     .set_filter( motor::graphics::texture_filter_mode::mag_filter, motor::graphics::texture_filter_type::nearest ) ) ) ;
 
+                iter->img_configured = false ;
                 iter->zoom = -0.5f ;
             }
             else 
@@ -249,6 +301,8 @@ void_t sprite_editor::on_update( void_t ) noexcept
                 {
                     this_t::sprite_sheet_t::sprite_t ts ;
                     ts.name = s.name ;
+                    ts.collision = s.collision ;
+                    ts.stored_hits = s.hits ;
                     ts.bound_idx = tss.bounds.size() ;
                     ts.pivot_idx = tss.anim_pivots.size() ;
 
@@ -261,6 +315,7 @@ void_t sprite_editor::on_update( void_t ) noexcept
                 {
                     this_t::sprite_sheet::animation_t ta ;
                     ta.name = a.name ;
+                    ta.object = a.object ;
                     for ( auto const & f : a.frames )
                     {
                         this_t::sprite_sheet_t::animation_frame_t taf ;
@@ -294,12 +349,15 @@ void_t sprite_editor::on_update( void_t ) noexcept
 //********************************************************************************************
 void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::tool::imgui_frontend_ptr_t imgui ) noexcept
 {
+    auto const now = std::chrono::steady_clock::now() ;
+    double const dt_ms = std::chrono::duration< double, std::milli >( now - _srp->last_tick ).count() ;
+    _srp->last_tick = now ;
     if( !_srp->initialized )
     {
         _srp->cam = motor::gfx::generic_camera_t() ;
         _srp->cam.set_dims( 200.0f, 200.0f, 1.0f, 100.0f ) ;
         _srp->cam.orthographic() ;
-        _srp->cam.look_at( motor::math::vec3f_t( 0.0f, 0.0f, -50.0f ),
+        _srp->cam.look_at( motor::math::vec3f_t( 0.0f, 0.0f, 50.0f ),
                         motor::math::vec3f_t( 0.0f, 1.0f, 0.0f ), motor::math::vec3f_t( 0.0f, 0.0f, 0.0f )) ;
         
         // init framebuffer
@@ -313,17 +371,8 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 
         // make image with all sprite sheet layers
         {
-            // taking all slices
-            motor::graphics::image_t img ;
-
-            // load each slice into the image
-            for( auto & ss : _sprite_sheets )
-            {
-                if( ss.img != nullptr ) img.append( ss.img->image() ) ;
-            }
-
             motor::graphics::image_object_t image = motor::graphics::image_object_t( 
-                "sprite_editor.sheets", std::move( img ) )
+                "sprite_editor.sheets", motor::graphics::image_t{} )
                 .set_type( motor::graphics::texture_type::texture_2d_array )
                 .set_wrap( motor::graphics::texture_wrap_mode::wrap_s, motor::graphics::texture_wrap_type::repeat )
                 .set_wrap( motor::graphics::texture_wrap_mode::wrap_t, motor::graphics::texture_wrap_type::repeat )
@@ -331,14 +380,8 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                 .set_filter( motor::graphics::texture_filter_mode::mag_filter, motor::graphics::texture_filter_type::nearest );
 
             _srp->sheets = std::move( image ) ;
-            fe->configure<motor::graphics::image_object_t>( &(_srp->sheets) ) ;
         }
 
-        // configure sprite_render
-        {
-            _srp->sr.configure( fe ) ;
-        }
-        
         // state object
         {
             motor::graphics::state_object_t so = motor::graphics::state_object_t(
@@ -374,34 +417,35 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
         _srp->initialized = true ;
     }
 
-    // the order of the sprite sheets need to be preserved, so the 
-    // data in the image needs to be cleared before any other
-    // new image layer is appended 
-    if( _srp->sheets.image().get_dims().z() < _sprite_sheets.size() )
+    bool_t rebuild_layers = false ;
+    for( auto & ss : _sprite_sheets )
+    {
+        if( ss.img == nullptr || ss.img_configured ) continue ;
+        fe->configure<motor::graphics::image_object>( ss.img ) ;
+        ss.img_configured = true ;
+        rebuild_layers = true ;
+    }
+    if( rebuild_layers )
     {
         auto & image = _srp->sheets.image() ;
         image.clear_data() ;
-
-        for( size_t i=0; i<_sprite_sheets.size(); ++i )
+        for( auto & ss : _sprite_sheets )
         {
-            auto const & ss = _sprite_sheets[i] ;
             if( ss.img == nullptr ) continue ;
-
+            auto const layer = image.get_dims().z() ;
             image.append( ss.img->image() ) ;
+            ss.layer = image.get_dims().z() > layer ? layer : size_t(-1) ;
         }
-
-        if( image.get_dims().z() > 0 )
+        _srp->dims = image.get_dims() ;
+        if( _srp->dims.z() != 0 )
         {
-            fe->configure<motor::graphics::image_object>( &( _srp->sheets ) ) ;
-            _srp->dims = image.get_dims() ;
-        }
-    }
-
-    for( auto & ss : _sprite_sheets )
-    {
-        if ( !ss.img_configured )
-        {
-            fe->configure<motor::graphics::image_object>( ss.img ) ;
+            fe->configure<motor::graphics::image_object>( &_srp->sheets ) ;
+            // The render object resolves its texture binding during configuration.
+            if( !_srp->renderer_configured )
+            {
+                _srp->sr.configure( fe ) ;
+                _srp->renderer_configured = true ;
+            }
         }
     }
 
@@ -410,14 +454,6 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
     if( _sprite_sheets.size() == 0 )
     {
         ImGui::Text( "No Sprite Sheets" ) ;
-        ImGui::End() ;
-        return ;
-    }
-
-    // if width or height is 1, the image is not loaded yet
-    if( _sprite_sheets[_cur_item].dims.equal( motor::math::vec2ui_t(1) ).any() )
-    {
-        ImGui::Text( "Not ready yet" ) ;
         ImGui::End() ;
         return ;
     }
@@ -458,7 +494,19 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
         
             ImGui::SetNextItemWidth( ImGui::GetWindowWidth() * 0.3f ) ;
             if( ImGui::ListBox( "##sprite_sheets", &_cur_item, names.data(), names.size() ) )
-            {}
+            {
+                _cur_sel_ani = 0 ;
+                _cur_sel_box = _cur_sel_frame = _cur_hovered_frame = _cur_hovered_frame_rel = size_t(-1) ;
+                _pivot_ani_frame_sel.clear() ;
+                _srp->preview_ms = 0.0 ;
+            }
+            if( _sprite_sheets[_cur_item].img == nullptr || _sprite_sheets[_cur_item].layer == size_t(-1) )
+            {
+                ImGui::TextUnformatted( "Not ready yet" ) ;
+                ImGui::EndGroup() ;
+                ImGui::End() ;
+                return ;
+            }
 
             {
                 auto const & cur_sheet = _sprite_sheets[ _cur_item ] ;
@@ -549,7 +597,13 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                     if( motor::tool::imgui_custom::ListBox( "##animations", &sel, &hovered, double_clicked, names, item_edited ) )
                     {
                     }
-                    _cur_sel_ani = size_t( sel ) ; //std::min( size_t(  ), cur_sheet.animations.size()-1 ) ;
+                    if( _cur_sel_ani != size_t(sel) )
+                    {
+                        _cur_sel_frame = _cur_hovered_frame = _cur_hovered_frame_rel = size_t(-1) ;
+                        _pivot_ani_frame_sel.clear() ;
+                        _srp->preview_ms = 0.0 ;
+                    }
+                    _cur_sel_ani = size_t( sel ) ;
                 }
             }
 
@@ -575,7 +629,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 
                 for( auto & s : _pivot_ani_frame_sel )
                 {
-                    names[s].second = true ;
+                    if( s < names.size() ) names[s].second = true ;
                 }
 
                 int sel = int_t( std::min( _cur_sel_frame, cur_ani.frames.size()-1) ) ; 
@@ -671,7 +725,13 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                     if( motor::tool::imgui_custom::ListBox( "##animations", &sel, &hovered, double_clicked, names, item_edited ) )
                     {
                     }
-                    _cur_sel_ani = size_t( sel ) ; //std::min( size_t(  ), cur_sheet.animations.size()-1 ) ;
+                    if( _cur_sel_ani != size_t(sel) )
+                    {
+                        _cur_sel_frame = _cur_hovered_frame = _cur_hovered_frame_rel = size_t(-1) ;
+                        _pivot_ani_frame_sel.clear() ;
+                        _srp->preview_ms = 0.0 ;
+                    }
+                    _cur_sel_ani = size_t( sel ) ;
                 }
 
                 if( item_edited != size_t(-1) )
@@ -739,10 +799,15 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                     ImGui::SameLine() ;
                     if( ImGui::Button("-##removeframe") )
                     {
-                        if( _cur_sel_frame != size_t(-1) )
+                        if( _cur_sel_frame < cur_ani.frames.size() )
                         {
                             auto const iter = cur_ani.frames.begin() + _cur_sel_frame ;
                             cur_ani.frames.erase( iter ) ;
+                            names_values.erase( names_values.begin() + _cur_sel_frame ) ;
+                            ids.erase( ids.begin() + _cur_sel_frame ) ;
+                            _pivot_ani_frame_sel.clear() ;
+                            sel = cur_ani.frames.empty() ? -1 : int( std::min( _cur_sel_frame, cur_ani.frames.size()-1 ) ) ;
+                            hovered = -1 ;
                         }
                     }
                     ImGui::SetNextItemWidth( ImGui::GetWindowWidth() * 0.3f ) ;
@@ -754,9 +819,9 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                             double_clicked, names_values, item_edited, value_changed ) )
                         {}
 
-                        if( value_changed )
+                        if( value_changed && size_t(sel) < cur_ani.frames.size() )
                         {
-                            cur_ani.frames[sel].duration = names_values[sel].second ;
+                            cur_ani.frames[sel].duration = size_t( std::max( 0, names_values[sel].second ) ) ;
                         }
                     }
 
@@ -809,17 +874,9 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
         ImGuiTabBarFlags tab_bar_flags = ImGuiTabBarFlags_None;
         if (ImGui::BeginTabBar("MyTabBar", tab_bar_flags))
         {
-            _croff = motor::math::vec2f_t( ImGui::GetCursorScreenPos().x,
-                        ImGui::GetCursorScreenPos().y ) ;
-            
-            _crdims = motor::math::vec2f_t( 
-                ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y ) * 
-                    motor::math::vec2f_t( 0.99f, 0.99f ) ;
-            
-            this_t::handle_mouse( _cur_item ) ;
-
             if( ImGui::BeginTabItem("Bounds") )
             {
+                this_t::show_image( imgui, _cur_item ) ;
                 this_t::handle_mouse_drag_for_bounds( _bounds_drag_info, ss.bounds ) ;
                 _cur_mode = this_t::mode::bounds ;
                 this_t::handle_mouse_drag_for_anim_pivot( _cur_item ) ;
@@ -837,9 +894,9 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                     ss.anim_pivots.emplace_back( res.xy() + (res.zw() - res.xy()) / motor::math::vec2ui_t(2) ) ;
                 }
 
-                this_t::show_image( imgui, _cur_item ) ;
 
                 // draw rect for current mouse position
+                if( _image_hovered )
                 {
                     motor::math::vec4f_t r( _cur_pixel, _cur_pixel ) ;
                     auto const rect = this_t::image_rect_to_window_rect( _cur_item, r ) ;
@@ -872,14 +929,15 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 
             if( ImGui::BeginTabItem("Pivot") )
             {
+                this_t::show_image( imgui, _cur_item ) ;
                 _cur_mode = this_t::mode::pivot ;
 
                 this_t::handle_mouse_drag_for_anim_pivot( _cur_item ) ;
 
-                this_t::show_image( imgui, _cur_item ) ;
                 bool_t const is_image_hovered = ImGui::IsItemHovered() ;
 
                 // draw rect for current mouse position
+                if( _image_hovered )
                 {
                     motor::math::vec4f_t r( _cur_pixel, _cur_pixel ) ;
                     auto const rect = this_t::image_rect_to_window_rect( _cur_item, r ) ;
@@ -914,10 +972,6 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                             // assign the currently clicked to the currently selected
                             int bp = 0 ;
                         }
-                        else if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) )
-                        {
-                            _cur_sel_frame = idx ;
-                        }
 
                         _cur_hovered_frame = idx ;
                     }
@@ -933,6 +987,8 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                         motor::math::vec4ui_t(0, 255, 0, 150) ) ;
                     if( idx != size_t(-1) )
                     {
+                        if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && !ImGui::IsKeyDown( ImGuiKey_LeftCtrl ) )
+                            _cur_sel_frame = idx ;
                         _cur_hovered_frame_rel = idx ;
                     }
                     else if( is_image_hovered )
@@ -952,6 +1008,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 
             if( ImGui::BeginTabItem("Hit") )
             {
+                this_t::show_image( imgui, _cur_item ) ;
                 _cur_mode = this_t::mode::hit ;
 
                 this_t::handle_mouse_drag_for_bounds( _hits_drag_info, ss.hits ) ;
@@ -963,7 +1020,6 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                     ss.hits.emplace_back( res ) ;
                 }
 
-                this_t::show_image( imgui, _cur_item ) ;
                 
                 // draw bound rects
                 {
@@ -990,6 +1046,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 
             if( ImGui::BeginTabItem("Damage") )
             {
+                this_t::show_image( imgui, _cur_item ) ;
                 _cur_mode = this_t::mode::damage ;
 
                 this_t::handle_mouse_drag_for_bounds( _damages_drag_info, ss.damages ) ;
@@ -1001,7 +1058,6 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                     ss.damages.emplace_back( res ) ;
                 }
 
-                this_t::show_image( imgui, _cur_item ) ;
                 
                 // draw bound rects
                 {
@@ -1028,13 +1084,14 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 
             if( ImGui::BeginTabItem("Animation") )
             {
+                this_t::show_image( imgui, _cur_item ) ;
                 _cur_mode = this_t::mode::animation ;
 
-                this_t::show_image( imgui, _cur_item ) ;
 
                 bool_t const is_image_hovered = ImGui::IsItemHovered() ;
 
                 // draw rect for current mouse position
+                if( _image_hovered )
                 {
                     motor::math::vec4f_t r( _cur_pixel, _cur_pixel ) ;
                     auto const rect = this_t::image_rect_to_window_rect( _cur_item, r ) ;
@@ -1066,7 +1123,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                         if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && 
                             ImGui::IsKeyDown( ImGuiKey_LeftCtrl) && 
                             _cur_sel_ani != size_t(-1) &&
-                            _cur_sel_frame != size_t(-1) )
+                            _cur_sel_frame < ss.animations[_cur_sel_ani].frames.size() )
                         {
                             auto & cur_sheet = _sprite_sheets[_cur_item] ;
                             auto & cur_sprites = cur_sheet.sprites ;
@@ -1087,10 +1144,6 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                             }
                             
                         }
-                        else if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) )
-                        {
-                            _cur_sel_frame = idx ;
-                        }
 
                         _cur_hovered_frame = idx ;
                     }
@@ -1106,6 +1159,8 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
                         motor::math::vec4ui_t(0, 255, 0, 150) ) ;
                     if( idx != size_t(-1) )
                     {
+                        if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && !ImGui::IsKeyDown( ImGuiKey_LeftCtrl ) )
+                            _cur_sel_frame = idx ;
                         _cur_hovered_frame_rel = idx ;
                     }
                     else if( is_image_hovered )
@@ -1130,7 +1185,6 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
         ImGui::BeginTooltip() ;
             
         //ImGui::Text("rect: (%.2f, %.2f), (%.2f, %.2f)", a.x, a.y, b.x, b.y ) ;
-        //ImGui::Text("cur mouse: (%.2f, %.2f)", _cur_mouse.x(), _cur_mouse.y() ) ;
         ImGui::Text("image pixel: (%d, %d)", _cur_pixel.x(), _cur_pixel.y() ) ;
         //ImGui::Text("pixel ratio: 1 : %d", ratio ) ;
 
@@ -1157,11 +1211,16 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
             sprintf( buf, "Observation Window###ObservationWindow" );
         }
         
+        ImGui::SetNextWindowSize( ImVec2( 256, 256 ), ImGuiCond_FirstUseEver ) ;
+        ImGui::SetNextWindowSizeConstraints( ImVec2( 100, 100 ), ImVec2( FLT_MAX, FLT_MAX ) ) ;
         ImGui::Begin( buf ) ;
         if( _cur_sel_ani != size_t(-1) )
         {
-            ImGui::Image( imgui->texture( "sprite_editor.framebuffer.0" ),
-                ImGui::GetContentRegionAvail() ) ;
+            auto const avail = ImGui::GetContentRegionAvail() ;
+            float_t const side = std::min( avail.x, avail.y ) ;
+            ImGui::SetCursorPos( ImGui::GetCursorPos() + ImVec2( (avail.x-side)*0.5f, (avail.y-side)*0.5f ) ) ;
+            if( side > 0.0f )
+                ImGui::Image( imgui->texture( "sprite_editor.framebuffer.0" ), ImVec2( side, side ) ) ;
         }
         else
         {
@@ -1171,6 +1230,9 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
         ImGui::End() ;
     }
 
+    // Sprite geometry is sized in normalized atlas coordinates; preserve square texels.
+    auto const scale = motor::math::vec2f_t( _srp->dims.xy() ) *
+        ( 3000.0f / float_t( std::max( _srp->dims.x(), _srp->dims.y() ) ) ) ;
     if( _cur_mode == this_t::mode::pivot && !_play_animation )
     {
         auto & cur_sheet = _sprite_sheets[_cur_item] ;
@@ -1190,7 +1252,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
             motor::math::vec2f_t const pivot = motor::math::vec2f_t( p2 ) / motor::math::vec2f_t( _srp->dims.xy() ) ;
 
             _srp->sr.draw( 0, motor::math::vec2f_t(), motor::math::mat2f_t().identity(), 
-                    motor::math::vec2f_t(3000.0f), rect, _cur_item, pivot, 
+                    scale, rect, cur_sheet.layer, pivot,
                 motor::math::vec4f_t(1.0f,1.0f,1.0f,0.3f) ) ;
         }
 
@@ -1199,6 +1261,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
         {
             _srp->sr.set_view_proj( _srp->cam.mat_view(), _srp->cam.mat_proj() ) ;
             _srp->sr.prepare_for_rendering() ;
+            _srp->sr.prepare_for_rendering( fe ) ;
             _srp->sr.render( fe, 0 ) ;
         }
         fe->pop( motor::graphics::gen4::backend::pop_type::render_state ) ;
@@ -1214,46 +1277,10 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
             auto & cur_sheet = _sprite_sheets[_cur_item] ;
             auto & cur_ani = cur_sheet.animations[_cur_sel_ani] ;
         
-            static size_t milli = 0 ;
-            static double time = ImGui::GetTime() ;
-            double const dif = ImGui::GetTime() - time ;
-            milli += size_t( dif * 1000.0 ) ;
-            time = ImGui::GetTime() ;
-
-            {
-                size_t accum = 0 ;
-                for( auto & f : cur_ani.frames ) accum += f.duration ;
-                if( milli > accum ) milli = 0 ;
-            }
-
-            size_t idx = 0 ;
-            if( cur_ani.frames.size() > idx )
-            {
-                if( idx >= cur_ani.frames.size() ) idx = 0 ;
-                size_t accum = 0 ;
-             
-                for( size_t i=0; i<cur_ani.frames.size(); ++i ) 
-                {
-                    accum += cur_ani.frames[idx].duration ;
-
-                    // if in animation mode, play whole animation
-                    if( _cur_mode == this_t::mode::animation )
-                    {
-                        idx = i ;
-                    }
-                    else
-                    {
-                        // if pivot selection <= 1, play whole animation
-                        // else just play multi-selected frames from selected animation
-                        if( _pivot_ani_frame_sel.size() <= 1 )
-                            idx = i ;
-                        else
-                            idx = _pivot_ani_frame_sel[i%_pivot_ani_frame_sel.size()] ;
-                    }
-
-                    if( milli < accum ) break ;
-                }
-            }
+            if( _play_animation ) _srp->preview_ms += dt_ms ;
+            auto const idx = preview_frame( cur_ani.frames, _pivot_ani_frame_sel,
+                _cur_mode == this_t::mode::pivot && _pivot_ani_frame_sel.size() > 1,
+                size_t( _srp->preview_ms ) ) ;
 
             if( cur_ani.frames.size() > idx )
             {
@@ -1268,7 +1295,7 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
             
 
                 _srp->sr.draw( 0, motor::math::vec2f_t(), motor::math::mat2f_t().identity(), 
-                    motor::math::vec2f_t(3000.0f), rect, _cur_item, pivot, motor::math::vec4f_t(1.0f) ) ;
+                    scale, rect, cur_sheet.layer, pivot, motor::math::vec4f_t(1.0f) ) ;
 
             
                 fe->use( &( _srp->fb ) ) ;
@@ -1287,94 +1314,40 @@ void_t sprite_editor::on_tool( motor::graphics::gen4::frontend_ptr_t fe, motor::
 }
 
 //********************************************************************************************
-void_t sprite_editor::handle_mouse( int_t const selected ) 
+void_t sprite_editor::handle_mouse( int_t const selected )
 {
-    ImGuiIO& io = ImGui::GetIO() ;
-    auto & ss = _sprite_sheets[_cur_item] ;
-        
-    motor::math::vec2f_t const crdims = motor::math::vec2f_t( 
-        ImGui::GetContentRegionAvail().x, 
-        ImGui::GetContentRegionAvail().y ) * motor::math::vec2f_t( 0.99f, 0.99f ) ;
-
+    auto & ss = _sprite_sheets[selected] ;
+    auto const & io = ImGui::GetIO() ;
     motor::math::vec2f_t const idims( ss.dims ) ;
+    auto const fit_xy = idims / _crdims ;
+    float_t const fit = std::max( fit_xy.x(), fit_xy.y() ) ;
+    if( ss.zoom < 0.0f ) ss.zoom = fit ;
 
-    // compute initial zoom
-    // so the image exactly fits the content region
-    if( ss.zoom < 0.0f )
+    auto const screen_to_image_axes = motor::math::vec2f_t( 1.0f, -1.0f ) ;
+    auto const mouse = motor::math::vec2f_t( io.MousePos.x, io.MousePos.y ) ;
+    auto const offset = ( mouse - _croff - _crdims * 0.5f ) * screen_to_image_axes ;
+    if( _image_hovered && io.MouseWheel != 0.0f )
     {
-        auto const tmp = idims / crdims ;
-        ss.zoom = std::max( tmp.x(), tmp.y() ) ;
+        float_t const next = std::clamp( ss.zoom * std::pow( io.KeyCtrl ? 0.5f : 0.9f, io.MouseWheel ),
+            std::min( fit, 1.0f / 200.0f ), fit * 2.0f ) ;
+        // Keep origin + offset * zoom fixed under the pointer, even at a zoom limit.
+        ss.origin += offset * ( ss.zoom - next ) ;
+        ss.zoom = next ;
     }
-    
-    motor::math::vec2f_t const mouse_in_window(
-        io.MousePos.x - ImGui::GetCursorScreenPos().x,
-        io.MousePos.y - ImGui::GetCursorScreenPos().y ) ;
-
-    motor::math::vec2f_t const mouse_centered = 
-            (mouse_in_window - crdims * motor::math::vec2f_t( 0.5f )) * motor::math::vec2f_t(1.0f,-1.0f) ;
-
-    auto cur_mouse = ss.origin + mouse_centered * ss.zoom ;
-            
-    // keep the new origin in the image area
+    if( ImGui::IsItemActive() && ImGui::IsMouseDown( ImGuiMouseButton_Middle ) &&
+        !ImGui::IsMouseClicked( ImGuiMouseButton_Middle ) )
     {
-        cur_mouse = cur_mouse.max_ed( idims * motor::math::vec2f_t( -0.5f ) ) ;
-        cur_mouse = cur_mouse.min_ed( idims * motor::math::vec2f_t( +0.5f ) ) ;
+        ss.origin -= motor::math::vec2f_t( io.MouseDelta.x, io.MouseDelta.y ) * screen_to_image_axes * ss.zoom ;
     }
 
-    bool_t const in_cr = 
-        mouse_in_window.greater_than( motor::math::vec2f_t() ).all() &&
-        mouse_in_window.less_than( crdims ).all() ;
-
-    if( (io.MouseWheel > 0.0f) && in_cr )
+    _pixel_ratio = 1.0f / ss.zoom ;
+    if( _image_hovered )
     {
-        ss.origin = cur_mouse ;
-        ss.zoom *= io.KeyCtrl ? 0.5f : 0.9f ;
-        ss.zoom = std::max( ss.zoom, 1.0f/200.0f ) ;
+        auto const pixel = ( ss.origin + offset * ss.zoom + idims * 0.5f ).floored() ;
+        _image_hovered = pixel.greater_equal_than( motor::math::vec2f_t( 0.0f ) ).all() &&
+            pixel.less_than( idims ).all() ;
+        _cur_pixel = pixel.max_ed( motor::math::vec2f_t( 0.0f ) ).min_ed( idims - 1.0f ) ;
     }
-    else if( (io.MouseWheel < 0.0f) && in_cr )
-    {
-        ss.origin = cur_mouse ;
-        ss.zoom *= io.KeyCtrl ? 2.0f : 1.1f ;
-
-        // recompute the initial zoom(izoom) 
-        auto const tmp = idims / crdims ;
-        float_t const izoom = std::max( tmp.x(), tmp.y() ) ;
-                
-        // allow out-zooming by only izoom * 2.0f
-        // so it is not going too far out
-        ss.zoom = std::min( ss.zoom, izoom * 2.0f ) ;
-
-        // reset origin by pixel ratio
-        int_t const ratio = std::floor( 1.0f / ss.zoom ) ;
-        if( ratio <= std::floor( 1.0f / izoom ) )
-        {
-            ss.origin = motor::math::vec2f_t() ;
-        }
-    }
-    
-    if( io.MouseDown[2] && in_cr)
-    {
-        ss.origin += (cur_mouse - _cur_mouse) * motor::math::vec2f_t( -1.0f, -1.0f ) * 0.5f ;
-    }
-
-    // image pixel coord under mouse pos + transform y coord
-    motor::math::vec2i_t const ip = (cur_mouse + idims * motor::math::vec2f_t( 0.5f, 0.5f )).floored() * motor::math::vec2f_t( 1.0f, 1.0f ) ;
-    
-    
-
-    // tool tip infos
-    // and remember values
-    if( in_cr )
-    {
-        // 0.5f because dimensions are multiplided by 0.5f
-        int_t const ratio = std::floor( 1.0f / ss.zoom ) ;
-            
-        _cur_pixel = ip ;
-        _pixel_ratio = ratio ;
-        _cur_mouse = cur_mouse ; //(cur_mouse + crdims * motor::math::vec2f_t( 0.5f, 0.5f ) )* motor::math::vec2f_t( 1.0f, 1.0f ) ;
-        _cr_mouse = mouse_in_window ;
-    }
-    
 }
 
 //********************************************************************************************
@@ -1383,17 +1356,7 @@ void_t sprite_editor::handle_mouse_drag_for_bounds( this_t::rect_drag_info_ref_t
     ImGuiIO& io = ImGui::GetIO() ;
     auto & ss = _sprite_sheets[_cur_item] ;
 
-    motor::math::vec2f_t const crdims = motor::math::vec2f_t( 
-        ImGui::GetContentRegionAvail().x, 
-        ImGui::GetContentRegionAvail().y ) * motor::math::vec2f_t( 0.99f, 0.99f ) ;
-    
-    motor::math::vec2f_t const mouse_in_window(
-        io.MousePos.x - ImGui::GetCursorScreenPos().x,
-        io.MousePos.y - ImGui::GetCursorScreenPos().y ) ;
-
-    bool_t const in_cr = 
-        mouse_in_window.greater_than( motor::math::vec2f_t() ).all() &&
-        mouse_in_window.less_than( crdims ).all() ;
+    bool_t const in_cr = _image_hovered ;
 
     // handle mouse dragging
     {
@@ -1499,17 +1462,7 @@ void_t sprite_editor::handle_mouse_drag_for_anim_pivot( int_t const selection )
     ImGuiIO& io = ImGui::GetIO() ;
     auto & ss = _sprite_sheets[selection] ;
 
-    motor::math::vec2f_t const crdims = motor::math::vec2f_t( 
-        ImGui::GetContentRegionAvail().x, 
-        ImGui::GetContentRegionAvail().y ) * motor::math::vec2f_t( 0.99f, 0.99f ) ;
-    
-    motor::math::vec2f_t const mouse_in_window(
-        io.MousePos.x - ImGui::GetCursorScreenPos().x,
-        io.MousePos.y - ImGui::GetCursorScreenPos().y ) ;
-
-    bool_t const in_cr = 
-        mouse_in_window.greater_than( motor::math::vec2f_t() ).all() &&
-        mouse_in_window.less_than( crdims ).all() ;
+    bool_t const in_cr = _image_hovered ;
 
     if( !in_cr ) return ;
 
@@ -1553,39 +1506,23 @@ void_t sprite_editor::handle_mouse_drag_for_anim_pivot( int_t const selection )
 //********************************************************************************************
 void_t sprite_editor::show_image( motor::tool::imgui_frontend_ptr_t imgui, int_t const selected )
 {
-    _screen_pos_image = motor::math::vec2f_t(
-        ImGui::GetCursorScreenPos().x,ImGui::GetCursorScreenPos().y ) ;
+    auto const avail = ImGui::GetContentRegionAvail() ;
+    ImGui::InvisibleButton( "##sheet_view", ImVec2( std::max( 1.0f, avail.x * 0.99f ),
+        std::max( 1.0f, avail.y * 0.99f ) ), ImGuiButtonFlags_MouseButtonMiddle ) ;
+    auto const lo = ImGui::GetItemRectMin() ;
+    auto const hi = ImGui::GetItemRectMax() ;
+    _croff = motor::math::vec2f_t( lo.x, lo.y ) ;
+    _crdims = motor::math::vec2f_t( hi.x - lo.x, hi.y - lo.y ) ;
+    _image_hovered = ImGui::IsItemHovered() ;
+    ImGui::SetItemKeyOwner( ImGuiKey_MouseWheelY ) ;
+    this_t::handle_mouse( selected ) ;
 
-    auto & ss = _sprite_sheets[ selected ] ;
-
-    motor::math::vec2f_t const crdims = motor::math::vec2f_t( 
-        ImGui::GetContentRegionAvail().x, 
-        ImGui::GetContentRegionAvail().y ) * motor::math::vec2f_t( 0.99f, 0.99f ) ;
-
-    motor::math::vec2f_t const idims( ss.dims ) ;
-
-    motor::math::vec2f_t origin( ss.origin.x(), -ss.origin.y() ) ;
-
-    // This is what we want to see!
-    // world space window rect bottom left, top right
-    motor::math::vec4f_t const wrect = motor::math::vec4f_t( crdims, crdims ) * 
-        motor::math::vec4f_t( ss.zoom ) * motor::math::vec4f_t( -0.5f, -0.5f, 0.5f, 0.5f ) +
-        motor::math::vec4f_t( origin, origin ) ;
-
-    // world space image rect bottom left, top right
-    motor::math::vec4f_t const irect = motor::math::vec4f_t( idims, idims ) * 
-        motor::math::vec4f_t( -0.5f, -0.5f, 0.5f, 0.5f ) ;
-
-    // uv rect bottom left, top right
-    // one vector from bottom left image to bottom left window
-    // one vector from top right image to top right window
-    auto const uv_rect = motor::math::vec4f_t( 0.0f,0.0f,1.0f,1.0f ) + 
-        (wrect - irect) / motor::math::vec4f_t( idims, idims ) ;
-
-    ImGui::Image( imgui->texture( ss.name ), 
-        ImVec2( crdims.x(), crdims.y() ), 
-        ImVec2( uv_rect.x(), uv_rect.y()), 
-        ImVec2( uv_rect.z(), uv_rect.w()) ) ;
+    auto const & ss = _sprite_sheets[selected] ;
+    auto const view = this_t::compute_cur_view_rect( selected ) ;
+    auto const dims = motor::math::vec2f_t( ss.dims ) ;
+    ImVec2 const uv0( 0.5f + view.x() / dims.x(), 0.5f - view.w() / dims.y() ) ;
+    ImVec2 const uv1( 0.5f + view.z() / dims.x(), 0.5f - view.y() / dims.y() ) ;
+    ImGui::GetWindowDrawList()->AddImage( imgui->texture( ss.name ), lo, hi, uv0, uv1 ) ;
 }
 
 //********************************************************************************************
@@ -1598,17 +1535,7 @@ bool_t sprite_editor::handle_rect( this_t::rect_drag_info_ref_t info, motor::mat
 
     if( !ImGui::IsWindowHovered() ) return false ;
     
-    motor::math::vec2f_t const crdims = motor::math::vec2f_t( 
-        ImGui::GetContentRegionAvail().x, 
-        ImGui::GetContentRegionAvail().y ) * motor::math::vec2f_t( 0.99f, 0.99f ) ;
-    
-    motor::math::vec2f_t const mouse_in_window(
-        io.MousePos.x - ImGui::GetCursorScreenPos().x,
-        io.MousePos.y - ImGui::GetCursorScreenPos().y ) ;
-
-    bool_t const in_cr = 
-        mouse_in_window.greater_than( motor::math::vec2f_t() ).all() &&
-        mouse_in_window.less_than( crdims ).all() ;
+    bool_t const in_cr = _image_hovered ;
         
     if( in_cr && io.MouseDown[0] && !info.mouse_down_rect )
     {
@@ -1687,38 +1614,19 @@ motor::math::vec4f_t sprite_editor::image_rect_to_window_rect( int_t const selec
 
 bool_t sprite_editor::is_window_rect_inside_content_region( motor::math::vec4f_ref_t rect, bool_t const fix_coords ) const 
 {
-    // remember: y grows downwards in imgui window space
-
-    motor::math::vec2f_t const off = _croff ;
-
-    // right/bottom completely outside
-    if( rect.x() > (off + _crdims).x() ) return false ;
-    if( rect.y() - rect.w() > (off + _crdims).y() ) return false ;
-    
-    // left/top completly outside
-    if( rect.x() + rect.z() < off.x() ) return false ;
-    if( rect.y() < off.y() ) return false ;
-    
-    if( !fix_coords ) return true ;
-
-    float_t const x = std::max( rect.x(), off.x() ) ;
-    float_t const y = std::min( rect.y(), off.y() + _crdims.y() ) ;
-
-    float_t const w0 = rect.z() - ( x - rect.x() ) ;
-    float_t const w1 = std::min( rect.x() + rect.z(), off.x() + _crdims.x() ) - rect.x() ;
-
-    float_t const h0 = rect.w() - ( rect.y() - y ) ;
-    float_t const h1 = rect.y() - std::max( rect.y() - rect.w(), off.y() ) ;
-
-    rect = motor::math::vec4f_t( x, y, std::min( w0, w1 ), std::min( h0, h1 ) ) ;
-
+    float_t const left = std::max( rect.x(), _croff.x() ) ;
+    float_t const right = std::min( rect.x() + rect.z(), _croff.x() + _crdims.x() ) ;
+    float_t const top = std::max( rect.y() - rect.w(), _croff.y() ) ;
+    float_t const bottom = std::min( rect.y(), _croff.y() + _crdims.y() ) ;
+    if( right <= left || bottom <= top ) return false ;
+    if( fix_coords ) rect = motor::math::vec4f_t( left, bottom, right-left, bottom-top ) ;
     return true ;
 }
 
 void_t sprite_editor::draw_rect( motor::math::vec4f_cref_t rect, motor::math::vec4ui_cref_t color) 
 {
-    ImVec2 const a_( rect.x(), rect.y() + 1 ) ;
-    ImVec2 const b_( rect.x() + rect.z() + 1, rect.y() - rect.w() + 1 ) ;
+    ImVec2 const a_( rect.x(), rect.y() - rect.w() ) ;
+    ImVec2 const b_( rect.x() + rect.z(), rect.y() ) ;
 
     ImGui::GetWindowDrawList()->AddRect( a_, b_, IM_COL32( color.x(), color.y(), color.z(), color.w() ) ) ;
     ImGui::GetWindowDrawList()->AddRectFilled( a_, b_, IM_COL32( color.x(), color.y(), color.z(), color.w() ) ) ;
@@ -1770,12 +1678,11 @@ void_t sprite_editor::draw_points( motor::vector< motor::math::vec2ui_t > const 
         if( !this_t::is_window_rect_inside_content_region( rect ) ) continue ;
 
         // if mouse on a rect, draw scales
-        if( this_t::is_ip_mouse_in_bound( rect ) )
+        if( this_t::is_ip_mouse_in_bound( motor::math::vec4ui_t( points[i], points[i] ) ) )
         {
             this_t::draw_rect( rect, motor::math::vec4ui_t(255,255,0,255) ) ;
 
-            auto r = this_t::image_rect_to_window_rect( _cur_item, rect ) ;
-            this_t::draw_scales( r, rect ) ;
+            this_t::draw_scales( rect, motor::math::vec4ui_t( points[i], points[i] ) ) ;
         }
         else
         {
@@ -1786,10 +1693,13 @@ void_t sprite_editor::draw_points( motor::vector< motor::math::vec2ui_t > const 
 
 void_t sprite_editor::draw_rect_for_scale( motor::math::vec4f_cref_t rect, motor::math::vec4ui_cref_t color ) 
 {
-    ImVec2 const a_( rect.x(), rect.y() + 1 ) ;
-    ImVec2 const b_( rect.x() + rect.z() + 1, rect.y() - rect.w() + 1 ) ;
+    ImVec2 const a_( rect.x(), rect.y() - rect.w() ) ;
+    ImVec2 const b_( rect.x() + rect.z(), rect.y() ) ;
 
-    ImGui::GetWindowDrawList()->AddRectFilled( a_, b_, IM_COL32( color.x(), color.y(), color.z(), color.w() ) ) ;
+    auto dl = ImGui::GetWindowDrawList() ;
+    dl->PushClipRect( ImVec2( _croff.x(), _croff.y() ), ImVec2( _croff.x()+_crdims.x(), _croff.y()+_crdims.y() ), true ) ;
+    dl->AddRectFilled( a_, b_, IM_COL32( color.x(), color.y(), color.z(), color.w() ) ) ;
+    dl->PopClipRect() ;
 }
 
 void_t sprite_editor::draw_scales( motor::math::vec4f_cref_t rect, motor::math::vec4ui_cref_t prect, motor::math::vec4ui_t color ) 
@@ -1849,6 +1759,7 @@ void_t sprite_editor::draw_scales( motor::math::vec4f_cref_t rect, motor::math::
 
 bool_t sprite_editor::is_ip_mouse_in_bound( motor::math::vec4ui_cref_t rect ) const 
 {
+    if( !_image_hovered ) return false ;
     if( uint_t( _cur_pixel.x() ) < rect.x() || uint_t( _cur_pixel.x() ) > rect.z() ) return false ;
     if( uint_t( _cur_pixel.y() ) < rect.y() || uint_t( _cur_pixel.y() ) > rect.w() ) return false ;
     return true ;
