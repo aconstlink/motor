@@ -338,6 +338,8 @@ void_t msl_manager::start_thread( bool_t const has_work ) noexcept
                         _configures_in_process.emplace_back( _msls.size() );
 
                         _msls.emplace_back( std::move( md ) );
+
+                        _name_to_id[ item.name ] = _msls.size() - 1;
                     }
                 }
             }
