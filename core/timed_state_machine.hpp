@@ -39,7 +39,6 @@ class timed_state_machine
     {
         enter,
         leave,
-        update,
 
         // designed to be used with
         // timeline scratching. if the time
@@ -48,7 +47,7 @@ class timed_state_machine
         // so this will become == true
         // this basically means, go to your failed
         // state
-        time_slip
+        abort
     };
 
     struct state_funk_params
@@ -64,6 +63,7 @@ class timed_state_machine
     {
         state_t s;
         time_ms_t dur;
+        bool_t is_entered;
     };
     using timed_state_t = timed_state;
     using timed_states_t = motor::vector< timed_state_t >;
@@ -108,7 +108,7 @@ class timed_state_machine
         if( i == _states.size() )
         {
             if( i == 0 ) _state_id = 0;
-            _states.emplace_back( this_t::timed_state{ s, dur } );
+            _states.emplace_back( this_t::timed_state{ s, dur, false } );
             return;
         }
         _states[ i ].dur = dur;
@@ -129,52 +129,18 @@ class timed_state_machine
     }
 
     // At most one timeout per advancing tick, so a new clip gets its full duration.
-    bool_t update( time_ms_t scene_ms, state_funk_t funk ) noexcept
+    void_t update( time_ms_t const now, state_funk_t funk ) noexcept
     {
-
-        auto cur_state = this_t::state();
-
-        if( scene_ms < _entered_at )
-        {
-            return this_t::do_state_change(
-                funk( { .cur_state = cur_state, .call_type = call_state::time_slip } ) );
-        }
-
-        if( !_is_state_initialized )
-        {
-            _is_state_initialized = true;
-            funk( { .cur_state = cur_state, .call_type = call_state::enter } );
-        }
-
-        auto const ms_in_state = scene_ms - _entered_at;
-
-        // do enter/leave
-        if( ms_in_state >= this_t::duration() )
-        {
-            _entered_at = scene_ms;
-
-            // leave the current state first
-            auto changed = this_t::do_state_change(
-                funk( { .cur_state = cur_state, .call_type = call_state::leave } ) );
-
-            // update the state
-            cur_state = this_t::state();
-
-            // call enter for new state
-            if( changed )
-            {
-                funk( { .cur_state = cur_state, .call_type = call_state::enter } );
-            }
-
-            return changed;
-        }
-
-        funk( { .cur_state = cur_state, .call_type = call_state::update } );
-
-        return true;
+        while( this_t::do_state_change( now, funk ) );
     }
 
   private:
+
+    bool_t entered( void_t ) const noexcept
+    {
+        assert( _state_id < _states.size() && "no states added" );
+        return _states[ _state_id ].is_entered;
+    }
 
     this_t::time_ms_t duration( void_t ) const noexcept
     {
@@ -188,34 +154,79 @@ class timed_state_machine
         return _states[ _state_id ];
     }
 
+    this_t::timed_state & get_timed_state( void_t ) noexcept
+    {
+        assert( _state_id != size_t( -1 ) && "init state first, use add_state for example" );
+        return _states[ _state_id ];
+    }
+
     state_t state( void_t ) const noexcept
     {
         assert( _state_id != size_t( -1 ) && "init state first, use add_state for example" );
         return _states[ _state_id ].s;
     }
 
-    bool_t do_state_change( result_t const res ) noexcept
+    bool_t do_state_change( this_t::time_ms_t const now, this_t::state_funk_t funk ) noexcept
     {
         assert( _state_id < _states.size() && "no state was added" );
 
-        auto const & timed = this_t::get_timed_state();
+        if( !this_t::entered() )
+        {
+            funk( { .cur_state = this_t::state(), .call_type = this_t::call_state::enter } );
+            _states[ _state_id ].is_entered = true;
+        }
 
-        size_t i = size_t( -1 );
-        while( ++i < _transitions.size() &&
-               !( _transitions[ i ].a == timed.s && _transitions[ i ].r == res ) );
+        bool_t const stay_in_state = _entered_at + this_t::duration() > now;
+        bool_t const abort_proc = now < _entered_at;
 
-        if( i == _transitions.size() ) return false;
+        auto const ct = abort_proc ? this_t::call_state::abort : this_t::call_state::leave;
 
-        auto const new_state = _transitions[ i ].b;
+        if( stay_in_state && !abort_proc ) return false;
 
-        size_t j = size_t( -1 );
-        while( ++j < _states.size() && _states[ j ].s != new_state );
+        result_t const res = funk( { .cur_state = this_t::state(), .call_type = ct } );
 
-        if( j == _states.size() ) return false;
+        state_t new_state;
 
-        _state_id = j;
+        // find new state
+        {
+            size_t i = size_t( -1 );
+            while( ++i < _transitions.size() &&
+                   !( _transitions[ i ].a == this_t::state() && _transitions[ i ].r == res ) );
 
-        return true;
+            if( i == _transitions.size() ) return false;
+
+            new_state = _transitions[ i ].b;
+        }
+
+        size_t old_state_id = _state_id;
+        size_t new_state_id = _state_id;
+
+        // find if state exists
+        {
+            size_t j = size_t( -1 );
+            while( ++j < _states.size() && _states[ j ].s != new_state );
+
+            if( j == _states.size() ) return false;
+
+            new_state_id = j;
+        }
+
+        {
+            _states[ old_state_id ].is_entered = false;
+            _states[ new_state_id ].is_entered = true;
+            _state_id = new_state_id;
+            _entered_at += _states[ old_state_id ].dur;
+        }
+
+        if( ct == this_t::call_state::abort ) _entered_at = 0;
+
+        if( old_state_id != new_state_id )
+        {
+            funk( { .cur_state = this_t::state(), .call_type = this_t::call_state::enter } );
+            return true;
+        }
+
+        return false;
     }
 };
 
