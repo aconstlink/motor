@@ -72,9 +72,11 @@ class MOTOR_TOOL_API graph_viewer
 
     size_t add_node( node_info const & info ) noexcept;
     bool_t remove_node( size_t const ) noexcept;
-    
-    using min_max_t = std::pair< motor::math::vec2f_t, motor::math::vec2f_t > ;
+
+    using min_max_t = std::pair< motor::math::vec2f_t, motor::math::vec2f_t >;
     min_max_t calculate_extend( void_t ) const noexcept;
+
+    void_t clear( void_t ) noexcept;
 
   public: // draw related
 

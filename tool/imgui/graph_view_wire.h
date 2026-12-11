@@ -50,8 +50,10 @@ class MOTOR_TOOL_API graph_view_wire
     graph_view_wire( this_rref_t ) noexcept ;
     ~graph_view_wire( void_t ) noexcept ;
 
-    void_t build( motor::tool::imgui::graph_viewer_ref_t gv, motor::wire::inode_mtr_t start ) noexcept;
+    void_t build( motor::tool::imgui::graph_viewer_ref_t gv, motor::wire::inode_mtr_t start, motor::math::vec2f_t const offset = motor::math::vec2f_t() ) noexcept;
     void_t visualize( motor::tool::imgui::graph_viewer_ref_t gv ) noexcept ;
+
+    void_t clear( motor::tool::imgui::graph_viewer_ref_t gv ) noexcept ;
 };
 motor_typedef( graph_view_wire );
 } // namespace motor::tool::imgui

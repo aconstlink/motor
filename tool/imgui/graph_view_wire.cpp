@@ -38,12 +38,12 @@ graph_view_wire::~graph_view_wire( void_t ) noexcept {}
 
 //******************************************************************
 void_t graph_view_wire::build(
-    motor::tool::imgui::graph_viewer_ref_t gv, motor::wire::inode_mtr_t start ) noexcept
+    motor::tool::imgui::graph_viewer_ref_t gv, motor::wire::inode_mtr_t start_node, motor::math::vec2f_t const offset ) noexcept
 {
     {
         motor::wire::inode::tier_builder_t tb;
 
-        tb.build( start, _tb_results );
+        tb.build( start_node, _tb_results );
 
         if( _tb_results.has_cylce ) motor::log::global_t::status( "graph has a cycle." );
         assert( _tb_results.has_cylce == false );
@@ -58,7 +58,7 @@ void_t graph_view_wire::build(
 
         size_t const num_nodes = _tb_results.num_nodes;
 
-        auto const start = motor::math::vec2f_t();
+        auto const start = offset;
         auto const size = motor::math::vec2f_t( 100.0f, 50.0f );
 
         // visualize tasks and collect info
@@ -122,4 +122,17 @@ void_t graph_view_wire::visualize( motor::tool::imgui::graph_viewer_ref_t gv ) n
         gv.draw_link( li );
     }
     gv.draw_all_nodes();
+}
+
+//*******************************************************
+void_t graph_view_wire::clear( motor::tool::imgui::graph_viewer_ref_t gv ) noexcept 
+{
+    _nodes.clear() ;
+    _links.clear();
+    _tb_results = {} ;
+
+    _inital_set = false ;
+    _num_columns = 0 ;
+
+    gv.clear() ;
 }

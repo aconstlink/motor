@@ -139,7 +139,16 @@ graph_viewer::min_max_t graph_viewer::calculate_extend( void_t ) const noexcept
         max = max.max( n.top_right );
     }
 
-    return std::make_pair( min, max ) ;
+    return std::make_pair( min, max );
+}
+
+//********************************************************************
+void_t graph_viewer::clear( void_t ) noexcept
+{
+    assert( !_is_in && "call outside of begin/end" );
+    _nodes.clear();
+    _dragging_idx = size_t( -1 );
+    _hovered_idx = size_t( -1 );
 }
 
 //********************************************************************
