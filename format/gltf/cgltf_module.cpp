@@ -1462,6 +1462,16 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                                 rest.rotation );
                             trafo_composer->ensure_and_borrow_scaling_is()->set_value( rest.scale );
                             trafo_component->borrow_mixer()->set_rest( rest );
+
+                            // set the nodes name to the mixer, so we can debug better.
+                            {
+                                if( auto * nc =
+                                        node->borrow_component< motor::scene::name_component_t >() )
+                                {
+                                    trafo_component->borrow_mixer()->set_name(
+                                        nc->get_name() + ".trafo_mixer" );
+                                }
+                            }
                         }
 
                         auto * in_ac = sampler.input;
