@@ -24,7 +24,16 @@ class animation_clip_node : public motor::wire::funk_node_named_t
 
     using time_range_t = std::pair< motor::math::time_ms_t, motor::math::time_ms_t >;
 
+    enum class input_mode
+    {
+        unchanged, // -> secs
+        normalized // -> [0;1]
+    };
+
   private:
+
+    // input mode for the seconds input slot
+    input_mode _im_sec_is = input_mode::unchanged;
 
     // The named slot sheets own the slots; these pointers are borrowed.
     time_sec_is_mtr_t _time_sec_is = nullptr;
@@ -47,7 +56,15 @@ class animation_clip_node : public motor::wire::funk_node_named_t
 
         if( self->_time_sec_is->has_changed() )
         {
-            self->_time_sec_os->set_value( self->_time_sec_is->get_value_and_reset() );
+            auto value = self->_time_sec_is->get_value_and_reset();
+
+            if( self->_im_sec_is == input_mode::normalized )
+            {
+                auto const [ beg, end ] = self->_time_range;
+                value = float_t( ( double_t( end ) - double_t( beg ) ) * value + double_t( beg ) );
+            }
+
+            self->_time_sec_os->set_value( value );
             self->_time_ms_os->set_value( motor::math::time_ms_t(
                 std::ceil( double_t( self->_time_sec_is->get_value_and_reset() ) * 1000.0 ) ) );
         }
@@ -82,7 +99,8 @@ class animation_clip_node : public motor::wire::funk_node_named_t
           _weight_is( motor::move( rhv._weight_is ) ), _weight_os( motor::move( rhv._weight_os ) ),
           _time_range( std::move( rhv._time_range ) ),
           _time_sec_is( motor::move( rhv._time_sec_is ) ),
-          _time_sec_os( motor::move( rhv._time_sec_os ) )
+          _time_sec_os( motor::move( rhv._time_sec_os ) ),
+          _im_sec_is( rhv._im_sec_is )
     {
     }
 
@@ -96,6 +114,11 @@ class animation_clip_node : public motor::wire::funk_node_named_t
         _time_ms_is->get_value_and_reset();
 
         _time_ms_is->connect( motor::move( os ) );
+    }
+
+    void_t set_input_mode_sec_is( this_t::input_mode const im ) noexcept
+    {
+        _im_sec_is = im ;
     }
 
     // connect only one time input, so there could be not
