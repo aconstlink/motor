@@ -110,7 +110,12 @@ void_t inode::disconnect( void_t ) noexcept
 }
 
 //*****************************************************
-void_t inode::disconnect( this_ptr_t nptr ) noexcept 
+void_t inode::disconnect_node( this_ptr_t ) noexcept
+{
+}
+
+//*****************************************************
+void_t inode::disconnect_checked( this_ptr_t nptr ) noexcept 
 {
     if( nptr ) nptr->disconnect() ;
 }
