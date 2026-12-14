@@ -172,9 +172,10 @@ class animation_clip_node : public motor::wire::funk_node_named_t
         return _time_range;
     }
 
-    std::pair< motor::math::time_ms_t, motor::math::time_ms_t > get_time_range_as_pair( void_t ) const noexcept
+    std::pair< motor::math::time_ms_t, motor::math::time_ms_t > get_time_range_as_pair(
+        void_t ) const noexcept
     {
-        return std::make_pair( _time_range.x(), _time_range.y() ) ;
+        return std::make_pair( _time_range.x(), _time_range.y() );
     }
 
     // in milli seconds
