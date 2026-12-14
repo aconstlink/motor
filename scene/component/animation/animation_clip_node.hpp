@@ -22,7 +22,7 @@ class animation_clip_node : public motor::wire::funk_node_named_t
     motor_typedefs( motor::wire::input_slot< float_t >, weight_is );
     motor_typedefs( motor::wire::output_slot< float_t >, weight_os );
 
-    using time_range_t = std::pair< motor::math::time_ms_t, motor::math::time_ms_t >;
+    using time_range_t = motor::math::vector2< motor::math::time_ms_t >;
 
     enum class input_mode
     {
@@ -60,13 +60,13 @@ class animation_clip_node : public motor::wire::funk_node_named_t
 
             if( self->_im_sec_is == input_mode::normalized )
             {
-                auto const [ beg, end ] = self->_time_range;
-                value = float_t( ( double_t( end ) - double_t( beg ) ) * value + double_t( beg ) );
+                auto const beg_end = motor::math::vector2< double_t >( self->_time_range ) / 1000.0;
+                value = float_t( ( beg_end.y() - beg_end.x() ) * value + beg_end.x() );
             }
 
             self->_time_sec_os->set_value( value );
-            self->_time_ms_os->set_value( motor::math::time_ms_t(
-                std::ceil( double_t( self->_time_sec_is->get_value_and_reset() ) * 1000.0 ) ) );
+            self->_time_ms_os->set_value(
+                motor::math::time_ms_t( std::ceil( double_t( value ) * 1000.0 ) ) );
         }
         else if( self->_time_ms_is->has_changed() )
         {
@@ -99,8 +99,7 @@ class animation_clip_node : public motor::wire::funk_node_named_t
           _weight_is( motor::move( rhv._weight_is ) ), _weight_os( motor::move( rhv._weight_os ) ),
           _time_range( std::move( rhv._time_range ) ),
           _time_sec_is( motor::move( rhv._time_sec_is ) ),
-          _time_sec_os( motor::move( rhv._time_sec_os ) ),
-          _im_sec_is( rhv._im_sec_is )
+          _time_sec_os( motor::move( rhv._time_sec_os ) ), _im_sec_is( rhv._im_sec_is )
     {
     }
 
@@ -118,7 +117,7 @@ class animation_clip_node : public motor::wire::funk_node_named_t
 
     void_t set_input_mode_sec_is( this_t::input_mode const im ) noexcept
     {
-        _im_sec_is = im ;
+        _im_sec_is = im;
     }
 
     // connect only one time input, so there could be not
@@ -162,15 +161,20 @@ class animation_clip_node : public motor::wire::funk_node_named_t
 
     void_t update_time_range( this_t::time_range_t const & tr ) noexcept
     {
-        _time_range.first = std::min( _time_range.first, tr.first );
-        _time_range.second = std::max( _time_range.second, tr.second );
+        _time_range.x( std::min( _time_range.x(), tr.x() ) );
+        _time_range.y( std::max( _time_range.y(), tr.y() ) );
     }
 
     time_range_t get_time_range( void_t ) const noexcept
     {
-        if( _time_range.first == std::numeric_limits< motor::math::time_ms_t >::max() )
+        if( _time_range.x() == std::numeric_limits< motor::math::time_ms_t >::max() )
             return { 0, 0 };
         return _time_range;
+    }
+
+    std::pair< motor::math::time_ms_t, motor::math::time_ms_t > get_time_range_as_pair( void_t ) const noexcept
+    {
+        return std::make_pair( _time_range.x(), _time_range.y() ) ;
     }
 
     // in milli seconds

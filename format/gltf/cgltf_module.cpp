@@ -1543,7 +1543,9 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                                 ret.update_keyframe_time_range( time_range );
 
                                 // we also update the clip itself
-                                animation_datas[ ani_idx ].node->update_time_range( time_range );
+                                animation_datas[ ani_idx ].node->update_time_range(
+                                    motor::scene::animation_clip_node::time_range_t(
+                                        time_range.first, time_range.second ) );
 
                                 // #2 create animation track
 
@@ -1581,7 +1583,9 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                                 ret.update_keyframe_time_range( time_range );
 
                                 // we also update the clip itself
-                                animation_datas[ ani_idx ].node->update_time_range( time_range );
+                                animation_datas[ ani_idx ].node->update_time_range(
+                                    motor::scene::animation_clip_node::time_range_t(
+                                        time_range.first, time_range.second ) );
 
                                 // #2 create animation track
 
@@ -1620,7 +1624,9 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                                 ret.update_keyframe_time_range( time_range );
 
                                 // we also update the clip itself
-                                animation_datas[ ani_idx ].node->update_time_range( time_range );
+                                animation_datas[ ani_idx ].node->update_time_range(
+                                    motor::scene::animation_clip_node::time_range_t(
+                                        time_range.first, time_range.second ) );
 
                                 // #2 create animation track
 
