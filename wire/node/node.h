@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2023-2026 Alex Link
 // SPDX-License-Identifier: MIT
 
-
 #pragma once
 
 #include "../release.hpp"
@@ -17,10 +16,9 @@
 
 #include <motor/std/string>
 
-namespace motor
+namespace motor::wire
 {
-namespace wire
-{
+
 class MOTOR_WIRE_API inode
 {
     motor_this_typedefs( inode );
@@ -70,10 +68,10 @@ class MOTOR_WIRE_API inode
     motor::concurrent::task_mtr_safe_t get_task( void_t ) noexcept;
 
     void_t disconnect( void_t ) noexcept;
-    void_t disconnect_node( this_ptr_t ) noexcept;
-    
-    static void_t disconnect_checked( this_ptr_t ) noexcept ;
-    
+    void_t disconnect( this_ptr_t ) noexcept;
+
+    static void_t disconnect_checked( this_ptr_t ) noexcept;
+
     motor::string_cref_t name( void_t ) const noexcept;
     void_t set_name( motor::string_cref_t ) noexcept;
 
@@ -226,16 +224,13 @@ class MOTOR_WIRE_API inode
     void_t move_out_all( motor::vector< this_mtr_t > & nodes ) noexcept
     {
         nodes.reserve( nodes.capacity() + _incoming.size() + _outgoing.size() );
-        for( auto & t : _incoming )
-            nodes.emplace_back( t );
-        for( auto & t : _outgoing )
-            nodes.emplace_back( t );
+        for( auto & t : _incoming ) nodes.emplace_back( t );
+        for( auto & t : _outgoing ) nodes.emplace_back( t );
         _outgoing.clear();
         _incoming.clear();
     }
 };
 motor_typedef( inode );
-
 
 //*********************************************************************
 template < typename slot_policy >
@@ -246,18 +241,18 @@ class node : public inode, private slot_policy
 
   public:
 
-    using slot_policy_t = slot_policy ;
+    using slot_policy_t = slot_policy;
 
   public:
 
     node( void_t ) noexcept
-        : base_t( motor::shared( motor::concurrent::task_t( this_t::make_task_funk() ),
-                                 "wire node task" ) )
+        : base_t( motor::shared(
+              motor::concurrent::task_t( this_t::make_task_funk() ), "wire node task" ) )
     {
     }
     node( motor::string_cref_t name ) noexcept
         : base_t( name, motor::shared( motor::concurrent::task_t( this_t::make_task_funk() ),
-                                       "wire node task" ) )
+                            "wire node task" ) )
     {
     }
     node( this_cref_t ) = delete;
@@ -281,7 +276,7 @@ class node : public inode, private slot_policy
 
     virtual motor::concurrent::task_t::task_funk_t make_task_funk( void_t ) noexcept
     {
-        return [=, this]( motor::concurrent::task_t::task_funk_param_in_t )
+        return [ =, this ]( motor::concurrent::task_t::task_funk_param_in_t )
         {
             // exchange all inputs... (pull)
             // this->inputs().exchange() ;
@@ -336,5 +331,4 @@ motor_typedefs( funk_node< named_slot_sheet_policy >, funk_node_named );
 motor_typedefs( funk_node< unnamed_slot_sheet_policy >, funk_node_unnamed );
 motor_typedefs( funk_node< unnamed_slot_sheet_policy >, funk_node );
 
-} // namespace wire
-} // namespace motor
+} // namespace motor::wire

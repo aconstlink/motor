@@ -13,10 +13,9 @@
 
 #include <atomic>
 
-namespace motor
+namespace motor::concurrent
 {
-namespace concurrent
-{
+
 class task
 {
     motor_this_typedefs( task );
@@ -192,6 +191,7 @@ class task
         return other;
     }
 
+    // disconnect incoming and outgoing tasks
     void_t disconnect( void_t ) noexcept
     {
         // disconnect from all incomings
@@ -213,15 +213,35 @@ class task
         _outs.clear();
     }
 
-    void_t disconnect_incoming( this_ptr_t ptr ) noexcept
+    // disconnect incoming task
+    // @side will disconnect outgoing this from ptr
+    bool_t disconnect_incoming( this_ptr_t ptr ) noexcept
     {
-        for( size_t i = 0; i < _ins.size(); ++i )
-        {
-            _ins[ i ] == ptr;
-        }
+        size_t i = size_t( -1 );
+        while( ++i < _ins.size() && _ins[ i ] != ptr );
+
+        if( i == _ins.size() ) return false;
+
+        ptr->disconnect_outgoing__( this );
+        _ins.erase( ptr );
+
+        return true;
     }
 
-    void_t disconnect_outgoing( this_ptr_t ptr ) noexcept {}
+    // disconnect outgoing task
+    // @side will disconnect incoming this from ptr
+    bool_t disconnect_outgoing( this_ptr_t ptr ) noexcept 
+    {
+        size_t i = size_t( -1 );
+        while( ++i < _outs.size() && _outs[ i ] != ptr );
+
+        if( i == _outs.size() ) return false;
+
+        ptr->disconnect_outgoing__( this );
+        _outs.erase( ptr );
+
+        return true;
+    }
 
   public: // accessor
 
@@ -426,5 +446,4 @@ class task
     }
 };
 motor_typedef( task );
-} // namespace concurrent
-} // namespace motor
+} // namespace motor::concurrent

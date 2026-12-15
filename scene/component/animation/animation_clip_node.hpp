@@ -74,6 +74,7 @@ class animation_clip_node : public motor::wire::funk_node_named_t
             self->_time_ms_os->set_value( self->_time_ms_is->get_value_and_reset() );
         }
 
+        // @todo reset changed flag missing
         self->_weight_os->set_value( self->_weight_is->pull_data() );
     } )
     {
