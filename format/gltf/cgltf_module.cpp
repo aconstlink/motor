@@ -1571,6 +1571,7 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                             else if( channel.target_path ==
                                      cgltf_animation_path_type::cgltf_animation_path_type_scale )
                             {
+// keep this for #194, #195
 #if 0
                                 if( interpolation_type == cgltf_interpolation_type_step )
                                 {
@@ -1617,13 +1618,13 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
 
                                     ani_ctrl = motor::move( ani_track );
                                 }
-                                #if 0
+#if 0
                                 else
                                 {
                                     motor::log::global_t::warning(
                                         "[gltf_module] : interpolation type not yet supported" );
                                 }
-                                #endif
+#endif
                             }
                             else if( channel.target_path ==
                                      cgltf_animation_path_type::
