@@ -1,16 +1,18 @@
 
 #pragma once 
 
+#include "api.h"
+
 #include <motor/base/types.hpp>
 #include <motor/std/vector>
 
 #include <array>
 
-namespace demos
+namespace motor::demo
 {
     using namespace motor::core::types ;
 
-    struct audio_analysis
+    struct MOTOR_DEMO_API audio_analysis
     {
         motor::vector< float_t > captured_samples ;
         motor::vector< float_t > captured_frequencies ;

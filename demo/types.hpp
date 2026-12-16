@@ -4,7 +4,7 @@
 #include <motor/scene/component/graphics/msl_set_component.hpp>
 #include <motor/base/types.hpp>
 
-namespace demos
+namespace motor::demo
 {
 using namespace motor::core::types;
 
@@ -76,4 +76,4 @@ static bool_t is_invalid( scene_id_t const sid ) noexcept
 
 using scene_id_pair_t = std::pair< scene_id_t, scene_id_t >;
 
-} // namespace demos
+} // namespace motor::demo

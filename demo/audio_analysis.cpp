@@ -1,6 +1,6 @@
 #include "audio_analysis.h"
 
-using namespace demos ;
+using namespace motor::demo ;
 
 //*******************************************************************
 void_t audio_analysis::analysis::write_kick( float_t const v ) noexcept

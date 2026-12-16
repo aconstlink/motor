@@ -1,12 +1,12 @@
 #pragma once
 
 #include "iscene.h"
-#include "../camera_collector.hpp"
 
 #include <motor/scene/node/logic_group.h>
 #include <motor/scene/component/name_component.hpp>
 #include <motor/scene/component/graphics/render_settings_component.hpp>
 #include <motor/scene/component/trafo3d_component.h>
+#include <motor/scene/visitor/camera_collector_visitor.hpp>
 
 #include <motor/graphics/state/render_states.h>
 
@@ -17,7 +17,7 @@
 #include <motor/memory/global.h>
 #include <motor/concurrent/global.h>
 
-namespace demos
+namespace motor::demo
 {
 
 // deferes the on_* calls in order to
@@ -39,34 +39,34 @@ class stalled_scene : public iscene
   public:
 
     //************************************************************************************
-    virtual void_t on_init( demos::iscene::on_init_data_in_t ) noexcept
+    virtual void_t on_init( motor::demo::iscene::on_init_data_in_t ) noexcept
     {
         std::this_thread::sleep_for( std::chrono::milliseconds( 8000 ) );
     }
 
     //************************************************************************************
-    virtual void_t on_release( demos::iscene::on_release_data_in_t ) noexcept
+    virtual void_t on_release( motor::demo::iscene::on_release_data_in_t ) noexcept
     {
         this_t::release_all_objects();
     }
 
     //************************************************************************************
-    virtual void_t on_update( demos::iscene::update_data_cref_t ) noexcept {}
+    virtual void_t on_update( motor::demo::iscene::update_data_cref_t ) noexcept {}
 
     //************************************************************************************
     virtual void_t on_resize(
-        demos::window_type const, uint_t const width, uint_t const height ) noexcept
+        motor::demo::window_type const, uint_t const width, uint_t const height ) noexcept
     {
     }
 
     //************************************************************************************
-    virtual void_t on_graphics( demos::iscene::on_graphics_data_in_t ) noexcept {}
+    virtual void_t on_graphics( motor::demo::iscene::on_graphics_data_in_t ) noexcept {}
 
     //************************************************************************************
-    virtual void_t on_frame_done( demos::iscene::on_frame_done_data_in_t ) noexcept {}
+    virtual void_t on_frame_done( motor::demo::iscene::on_frame_done_data_in_t ) noexcept {}
 
     //************************************************************************************
-    virtual void_t on_render_init( demos::iscene::on_render_data_in_t,
+    virtual void_t on_render_init( motor::demo::iscene::on_render_data_in_t,
         motor::graphics::gen4::frontend::fence_funk_t funk ) noexcept
     {
         auto the_task = motor::shared(
@@ -85,7 +85,7 @@ class stalled_scene : public iscene
     }
 
     //************************************************************************************
-    virtual void_t on_render_deinit( demos::iscene::on_render_data_in_t,
+    virtual void_t on_render_deinit( motor::demo::iscene::on_render_data_in_t,
         motor::graphics::gen4::frontend::fence_funk_t funk ) noexcept
     {
         auto the_task = motor::shared(
@@ -104,17 +104,19 @@ class stalled_scene : public iscene
     }
 
     //************************************************************************************
-    virtual void_t on_render_debug( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_debug( motor::demo::iscene::on_render_data_in_t ) noexcept {}
 
     //************************************************************************************
-    virtual void_t on_render_final_depth_pass( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_final_depth_pass( motor::demo::iscene::on_render_data_in_t ) noexcept
+    {
+    }
 
     //************************************************************************************
-    virtual void_t on_render_final_offscreen( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_final_offscreen( motor::demo::iscene::on_render_data_in_t ) noexcept {}
 
-    virtual void_t on_render_final( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_final( motor::demo::iscene::on_render_data_in_t ) noexcept {}
 
-    virtual void_t on_tool( demos::iscene::on_tool_data_in_t ) noexcept
+    virtual void_t on_tool( motor::demo::iscene::on_tool_data_in_t ) noexcept
     {
         ImGui::Text( "stalled scene" );
     }
@@ -123,4 +125,4 @@ class stalled_scene : public iscene
 
     void_t release_all_objects( void_t ) noexcept {}
 };
-} // namespace demos
+} // namespace motor::demo

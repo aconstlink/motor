@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include "../api.h"
+
 #include "../types.hpp"
 
 #include <motor/gfx/primitive/primitive_render_3d.h>
@@ -12,13 +14,13 @@
 #include <motor/io/database.h>
 #include <motor/concurrent/task/task.hpp>
 
-namespace demos
+namespace motor::demo
 {
 using namespace motor::core::types;
 
 //**********************************************************
 // Base scene
-class iscene
+class MOTOR_DEMO_API iscene
 {
     motor_this_typedefs( iscene );
 
@@ -58,7 +60,7 @@ class iscene
     struct on_render_data
     {
         size_t wid;
-        demos::window_type wt;
+        motor::demo::window_type wt;
         motor::graphics::gen4::frontend_ptr_t fe;
     };
     motor_typedef( on_render_data );
@@ -117,34 +119,34 @@ class iscene
         return _ti;
     }
 
-    virtual void_t on_init( demos::iscene::on_init_data_in_t d ) noexcept = 0;
-    virtual void_t on_release( demos::iscene::on_release_data_in_t ) noexcept = 0;
+    virtual void_t on_init( motor::demo::iscene::on_init_data_in_t d ) noexcept = 0;
+    virtual void_t on_release( motor::demo::iscene::on_release_data_in_t ) noexcept = 0;
 
     virtual void_t on_resize(
-        demos::window_type const, uint_t const width, uint_t const height ) noexcept = 0;
+        motor::demo::window_type const, uint_t const width, uint_t const height ) noexcept = 0;
 
-    virtual void_t on_graphics( demos::iscene::on_graphics_data_in_t ) noexcept = 0;
-    virtual void_t on_frame_done( demos::iscene::on_frame_done_data_in_t ) noexcept = 0;
+    virtual void_t on_graphics( motor::demo::iscene::on_graphics_data_in_t ) noexcept = 0;
+    virtual void_t on_frame_done( motor::demo::iscene::on_frame_done_data_in_t ) noexcept = 0;
 
-    virtual void_t on_render_init( demos::iscene::on_render_data_in_t,
+    virtual void_t on_render_init( motor::demo::iscene::on_render_data_in_t,
         motor::graphics::gen4::frontend::fence_funk_t ) noexcept = 0;
-    virtual void_t on_render_deinit( demos::iscene::on_render_data_in_t,
+    virtual void_t on_render_deinit( motor::demo::iscene::on_render_data_in_t,
         motor::graphics::gen4::frontend::fence_funk_t fence ) noexcept = 0;
 
-    virtual void_t on_render_debug( demos::iscene::on_render_data_in_t ) noexcept = 0;
+    virtual void_t on_render_debug( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
 
-    virtual void_t on_render_final_offscreen( demos::iscene::on_render_data_in_t ) noexcept = 0;
+    virtual void_t on_render_final_offscreen( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
 
-    virtual void_t on_render_final_depth_pass( demos::iscene::on_render_data_in_t ) noexcept = 0;
-    virtual void_t on_render_final( demos::iscene::on_render_data_in_t ) noexcept = 0;
+    virtual void_t on_render_final_depth_pass( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
+    virtual void_t on_render_final( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
 
-    virtual void_t on_tool( demos::iscene::on_tool_data_in_t ) noexcept = 0;
+    virtual void_t on_tool( motor::demo::iscene::on_tool_data_in_t ) noexcept = 0;
 
   public: // update interface
 
     
 
-    virtual void_t on_update( demos::iscene::update_data_cref_t ) noexcept = 0;
+    virtual void_t on_update( motor::demo::iscene::update_data_cref_t ) noexcept = 0;
 };
 motor_typedef( iscene );
-} // namespace demos
+} // namespace motor::demo

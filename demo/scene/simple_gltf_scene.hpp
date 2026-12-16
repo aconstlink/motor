@@ -1,7 +1,6 @@
 #pragma once
 
 #include "iscene.h"
-#include "../camera_collector.hpp"
 
 #include <motor/scene/node/logic_group.h>
 #include <motor/scene/component/name_component.hpp>
@@ -10,6 +9,7 @@
 #include <motor/scene/visitor/trafo_visitor.h>
 #include <motor/scene/visitor/graphics/render_visitor.h>
 #include <motor/scene/visitor/variable_update_visitor.hpp>
+#include <motor/scene/visitor/camera_collector_visitor.hpp>
 
 #include <motor/graphics/state/render_states.h>
 
@@ -20,7 +20,7 @@
 #include <motor/memory/global.h>
 #include <motor/concurrent/global.h>
 
-namespace demos
+namespace motor::demo
 {
 class simple_gltf_scene : public iscene
 {
@@ -46,7 +46,7 @@ class simple_gltf_scene : public iscene
 
     motor::scene::node_mtr_t _selected_node = nullptr;
 
-    demos::camera_collector_t _cc;
+    motor::scene::camera_collector_visitor_t _cc;
 
     motor::graphics::state_object_mtr_t _root_so = nullptr;
 
@@ -80,7 +80,7 @@ class simple_gltf_scene : public iscene
   public:
 
     virtual void_t on_init_cameras( void_t ) noexcept {}
-    virtual void_t on_init( demos::iscene::on_init_data_in_t data_in ) noexcept
+    virtual void_t on_init( motor::demo::iscene::on_init_data_in_t data_in ) noexcept
     {
         {
             _time = motor::shared( os_float_t( 0.0f ) );
@@ -199,7 +199,7 @@ class simple_gltf_scene : public iscene
 
         {
             motor::scene::node_t::traverser( _root ).apply( &_cc );
-            auto cams = _cc.get_cameras();
+            auto cams = _cc.borrow_cameras();
 
             if( cams.size() > 0 )
             {
@@ -226,13 +226,13 @@ class simple_gltf_scene : public iscene
         }
     }
 
-    virtual void_t on_release( demos::iscene::on_release_data_in_t ) noexcept
+    virtual void_t on_release( motor::demo::iscene::on_release_data_in_t ) noexcept
     {
         this_t::release_all_objects();
     }
 
     // start parallel work
-    void_t on_update_stage1( demos::iscene::update_data_cref_t ud ) noexcept
+    void_t on_update_stage1( motor::demo::iscene::update_data_cref_t ud ) noexcept
     {
         if( _update_sync != 0 ) return;
         _update_sync = 1;
@@ -249,7 +249,7 @@ class simple_gltf_scene : public iscene
     }
 
     // do work after parallel work is done.
-    void_t on_update_stage2( demos::iscene::update_data_cref_t ud ) noexcept
+    void_t on_update_stage2( motor::demo::iscene::update_data_cref_t ud ) noexcept
     {
         if( _update_sync != 2 ) return;
         _update_sync = 0;
@@ -265,35 +265,35 @@ class simple_gltf_scene : public iscene
         }
     }
 
-    virtual void_t on_update( demos::iscene::update_data_cref_t ud ) noexcept
+    virtual void_t on_update( motor::demo::iscene::update_data_cref_t ud ) noexcept
     {
         this_t::on_update_stage1( ud );
         this_t::on_update_stage2( ud );
     }
 
     virtual void_t on_resize(
-        demos::window_type const, uint_t const width, uint_t const height ) noexcept
+        motor::demo::window_type const, uint_t const width, uint_t const height ) noexcept
     {
     }
 
-    virtual void_t on_graphics( demos::iscene::on_graphics_data_in_t ) noexcept {}
+    virtual void_t on_graphics( motor::demo::iscene::on_graphics_data_in_t ) noexcept {}
 
-    virtual void_t on_frame_done( demos::iscene::on_frame_done_data_in_t ) noexcept {}
+    virtual void_t on_frame_done( motor::demo::iscene::on_frame_done_data_in_t ) noexcept {}
 
-    virtual void_t on_render_init( demos::iscene::on_render_data_in_t data_in,
+    virtual void_t on_render_init( motor::demo::iscene::on_render_data_in_t data_in,
         motor::graphics::gen4::frontend::fence_funk_t funk ) noexcept
     {
         data_in.fe->configure< motor::graphics::state_object_t >( _root_so );
         data_in.fe->fence( funk );
     }
 
-    virtual void_t on_render_deinit( demos::iscene::on_render_data_in_t data_in,
+    virtual void_t on_render_deinit( motor::demo::iscene::on_render_data_in_t data_in,
         motor::graphics::gen4::frontend::fence_funk_t funk ) noexcept
     {
         data_in.fe->fence( funk );
     }
 
-    virtual void_t on_render_debug( demos::iscene::on_render_data_in_t data_in ) noexcept
+    virtual void_t on_render_debug( motor::demo::iscene::on_render_data_in_t data_in ) noexcept
     {
         if( _cam_id != size_t( -1 ) )
         {
@@ -305,18 +305,20 @@ class simple_gltf_scene : public iscene
     }
 
     //************************************************************************************
-    virtual void_t on_render_final_depth_pass( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_final_depth_pass( motor::demo::iscene::on_render_data_in_t ) noexcept
+    {
+    }
 
     //************************************************************************************
-    virtual void_t on_render_final_offscreen( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_final_offscreen( motor::demo::iscene::on_render_data_in_t ) noexcept {}
 
-    virtual void_t on_render_final( demos::iscene::on_render_data_in_t ) noexcept {}
+    virtual void_t on_render_final( motor::demo::iscene::on_render_data_in_t ) noexcept {}
 
-    virtual void_t on_tool( demos::iscene::on_tool_data_in_t ) noexcept
+    virtual void_t on_tool( motor::demo::iscene::on_tool_data_in_t ) noexcept
     {
         // SECTION: cameras
         {
-            auto cams = _cc.get_cameras();
+            auto cams = _cc.borrow_cameras();
 
             if( cams.size() > 0 )
             {
@@ -391,4 +393,4 @@ class simple_gltf_scene : public iscene
         _node_dump.clear();
     }
 };
-} // namespace demos
+} // namespace motor::demo

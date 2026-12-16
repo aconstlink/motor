@@ -2,7 +2,7 @@
 #include "the_app.h"
 #include <motor/tool/util.hpp>
 
-using namespace demos;
+using namespace motor::demo;
 
 //******************************************************************************************************
 bool_t the_app::on_tool(
@@ -34,7 +34,7 @@ bool_t the_app::on_tool(
                 tl.begin( ti );
 
                 _sm.for_each_scene(
-                    [ & ]( size_t const, demos::scene_manager::for_each_scene_info_in_t info )
+                    [ & ]( size_t const, motor::demo::scene_manager::for_each_scene_info_in_t info )
                 {
                     tl.place_marker( motor::tool::timeline::marker_position::bottom, info.start,
                         ImColor( 0, 100, 0, 255 ) );

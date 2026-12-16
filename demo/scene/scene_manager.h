@@ -13,10 +13,10 @@
 #include <motor/audio/util/onset_detector.hpp>
 #include <motor/property/property_sheet.hpp>
 
-namespace demos
+namespace motor::demo
 {
 
-class scene_manager
+class MOTOR_DEMO_API scene_manager
 {
     motor_this_typedefs( scene_manager );
 
@@ -28,14 +28,14 @@ class scene_manager
         // debug window?
         // bool_t render_in_debug = false ;
 
-        demos::process_state ss = demos::process_state::raw;
-        demos::process_state gfx_dbg = demos::process_state::raw;
-        demos::process_state gfx_prod = demos::process_state::raw;
+        motor::demo::process_state ss = motor::demo::process_state::raw;
+        motor::demo::process_state gfx_dbg = motor::demo::process_state::raw;
+        motor::demo::process_state gfx_prod = motor::demo::process_state::raw;
 
         motor::math::time_ms_t start;
         motor::math::time_ms_t end;
 
-        demos::iscene_mtr_t s;
+        motor::demo::iscene_mtr_t s;
 
         std::pair< motor::math::time_ms_t, motor::math::time_ms_t > get_time_range(
             void_t ) const noexcept
@@ -48,8 +48,8 @@ class scene_manager
     motor::vector< scene_data_t > _scenes;
 
     // determined during on_update
-    demos::scene_id_t _cur_scene_idx = demos::invalid_scene_id;
-    demos::scene_id_t _nxt_scene_idx = demos::invalid_scene_id;
+    motor::demo::scene_id_t _cur_scene_idx = motor::demo::invalid_scene_id;
+    motor::demo::scene_id_t _nxt_scene_idx = motor::demo::invalid_scene_id;
 
     size_t _cur_time = 0;
 
@@ -79,7 +79,7 @@ class scene_manager
 
     struct add_scene_data
     {
-        demos::iscene_mtr_t sptr;
+        motor::demo::iscene_mtr_t sptr;
     };
 
     void_t add_scene( add_scene_data && ) noexcept;
@@ -121,7 +121,7 @@ class scene_manager
         size_t wid;
         motor::graphics::gen4::frontend_mtr_t fe;
 
-        demos::window_type wt;
+        motor::demo::window_type wt;
 
         bool_t first_frame;
         bool_t last_frame;
@@ -150,7 +150,7 @@ class scene_manager
 
     struct event_data
     {
-        demos::window_type wt;
+        motor::demo::window_type wt;
         motor::application::app::window_id_t wid;
 
         bool_t window_size_changed = false;
@@ -172,20 +172,20 @@ class scene_manager
     void_t on_render_debug( render_data_ref_t ) noexcept;
     void_t on_render_production( render_data_ref_t ) noexcept;
 
-    bool_t is_valid_and_init( demos::scene_id_t const, demos::window_type const ) const noexcept;
+    bool_t is_valid_and_init( motor::demo::scene_id_t const, motor::demo::window_type const ) const noexcept;
 
     bool_t is_in_time_range(
         this_t::scene_data_cref_t, motor::math::time_ms_t const ) const noexcept;
 
     // called during on_update.
-    demos::scene_id_pair_t determine_scene_index( void_t ) noexcept;
-    void_t commit_scene_index( demos::scene_id_pair_t const & ) noexcept;
+    motor::demo::scene_id_pair_t determine_scene_index( void_t ) noexcept;
+    void_t commit_scene_index( motor::demo::scene_id_pair_t const & ) noexcept;
 
     void_t approach_raw_state_graphics( render_data_ref_t );
     void_t handle_state_render(
-        demos::scene_id_t const, render_data_ref_t, bool_t const do_release );
+        motor::demo::scene_id_t const, render_data_ref_t, bool_t const do_release );
 
-    void_t handle_state_graphics( demos::scene_id_t const, graphics_data_ref_t );
+    void_t handle_state_graphics( motor::demo::scene_id_t const, graphics_data_ref_t );
 
     // returns true if two scenes are transitioning and
     // if so, overlap is set. Otherwise false is returned.
@@ -214,14 +214,14 @@ class scene_manager
 
     // determine_scene_index must be used somewhere before in order to have a
     // proper scene index determination.
-    demos::scene_id_pair_t get_scene_index( void_t ) noexcept;
+    motor::demo::scene_id_pair_t get_scene_index( void_t ) noexcept;
 
     struct for_each_scene_info
     {
         motor::math::time_ms_t start;
         motor::math::time_ms_t end;
 
-        demos::iscene_mtr_t s; // borrow
+        motor::demo::iscene_mtr_t s; // borrow
     };
     motor_typedef( for_each_scene_info );
     using for_each_scene_funk_t =
@@ -243,4 +243,4 @@ class scene_manager
 };
 motor_typedef( scene_manager );
 
-} // namespace demos
+} // namespace motor::demo

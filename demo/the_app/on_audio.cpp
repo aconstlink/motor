@@ -3,7 +3,7 @@
 
 #include <motor/audio/util/frequency_bands.hpp>
 
-using namespace demos;
+using namespace motor::demo;
 
 //******************************************************************************************************
 void_t the_app::on_audio( motor::audio::frontend_ptr_t fptr, audio_data_in_t ad ) noexcept

@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include "../api.h"
 #include "../scene/scene_manager.h"
 #include "../audio_analysis.h"
 #include "../types.hpp"
@@ -25,11 +26,11 @@
 
 #include <motor/math/utility/time.hpp>
 
-namespace demos
+namespace motor::demo
 {
 
 //******************************************************************
-class the_app : public motor::application::app
+class MOTOR_DEMO_API the_app : public motor::application::app
 {
     motor_this_typedefs( the_app );
 
@@ -42,7 +43,7 @@ class the_app : public motor::application::app
   private: // audio
 
     motor::audio::capture_object_t _co;
-    demos::audio_analysis _aanl;
+    motor::demo::audio_analysis _aanl;
 
     motor::audio::onset_detector _kix_detector;
     motor::audio::onset_detector _mid_detector;
@@ -51,14 +52,14 @@ class the_app : public motor::application::app
     motor::tool::imgui_onset_meter _mid_onset_widget;
 
 #if 0 // PRODUCTION_MODE
-        demos::demo_mode const _dm = demos::demo_mode::production ;
+        motor::demo::demo_mode const _dm = motor::demo::demo_mode::production ;
 #else
-    demos::demo_mode const _dm = demos::demo_mode::tool;
+    motor::demo::demo_mode const _dm = motor::demo::demo_mode::tool;
 #endif
 
     bool_t is_tool_mode( void_t ) const noexcept
     {
-        return _dm == demos::demo_mode::tool;
+        return _dm == motor::demo::demo_mode::tool;
     }
 
   private: // file
@@ -68,7 +69,7 @@ class the_app : public motor::application::app
 
   private: // scenes
 
-    demos::scene_manager_t _sm;
+    motor::demo::scene_manager_t _sm;
 
   private: // tool ui
 
@@ -136,10 +137,10 @@ class the_app : public motor::application::app
   public:
 
     the_app( void_t ) noexcept {}
-    the_app( demos::scene_manager_rref_t ) noexcept;
+    the_app( motor::demo::scene_manager_rref_t ) noexcept;
     the_app( this_rref_t ) noexcept;
     virtual ~the_app( void_t ) noexcept;
 };
 motor_typedef( the_app );
 
-} // namespace demos
+} // namespace motor::demo

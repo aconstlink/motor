@@ -3,10 +3,10 @@
 
 #include <motor/tool/imgui/player_controller.h>
 
-using namespace demos;
+using namespace motor::demo;
 
 //******************************************************************************************************
-the_app::the_app( demos::scene_manager_rref_t sm ) noexcept : _sm( std::move( sm ) ) {}
+the_app::the_app( motor::demo::scene_manager_rref_t sm ) noexcept : _sm( std::move( sm ) ) {}
 
 //******************************************************************************************************
 the_app::the_app( this_rref_t rhv ) noexcept : _sm( std::move( rhv._sm ) )
@@ -116,7 +116,7 @@ void_t the_app::on_init( void_t ) noexcept
     }
 
     {
-        demos::scene_manager_t::init_data_t id;
+        motor::demo::scene_manager_t::init_data_t id;
         id.db = motor::share( _db );
         id.fb_dims = motor::math::vec4ui_t( 0, 0, 1920, 1080 );
         _sm.on_init( id );
@@ -127,12 +127,12 @@ void_t the_app::on_init( void_t ) noexcept
 void_t the_app::on_event( window_id_t const wid,
     motor::application::window_message_listener::state_vector_cref_t sv ) noexcept
 {
-    demos::scene_manager_t::event_data_t ed;
+    motor::demo::scene_manager_t::event_data_t ed;
     ed.wid = wid;
-    ed.wt = demos::window_type::invalid;
-    ed.wt = wid == _twid ? demos::window_type::tool : ed.wt;
-    ed.wt = wid == _rwid ? demos::window_type::production : ed.wt;
-    ed.wt = wid == _dwid ? demos::window_type::debug : ed.wt;
+    ed.wt = motor::demo::window_type::invalid;
+    ed.wt = wid == _twid ? motor::demo::window_type::tool : ed.wt;
+    ed.wt = wid == _rwid ? motor::demo::window_type::production : ed.wt;
+    ed.wt = wid == _dwid ? motor::demo::window_type::debug : ed.wt;
 
     if( sv.create_changed )
     {
@@ -274,7 +274,7 @@ void_t the_app::on_update( motor::application::app::update_data_in_t ud ) noexce
     _cont_time = ( _cont_time + ud.milli_dt ) % motor::math::time_ms_t( 10000 );
 
     {
-        demos::scene_manager_t::update_data sud;
+        motor::demo::scene_manager_t::update_data sud;
         sud.demo_time = _cur_time;
         sud.cont_time = _cont_time;
         sud.db = _db;
@@ -287,7 +287,7 @@ void_t the_app::on_update( motor::application::app::update_data_in_t ud ) noexce
 //******************************************************************************************************
 void_t the_app::on_graphics( motor::application::app::graphics_data_in_t gd_ ) noexcept
 {
-    demos::scene_manager_t::graphics_data gd;
+    motor::demo::scene_manager_t::graphics_data gd;
     gd.dt_sec = gd_.sec_dt;
     _sm.on_graphics( gd );
 }
@@ -307,14 +307,14 @@ void_t the_app::old_style_render( this_t::window_id_t const wid,
     // handle render scene states
     /////////////////////////////////////////////////////////////////////
     {
-        demos::scene_manager_t::render_data_t urd;
+        motor::demo::scene_manager_t::render_data_t urd;
         urd.fe = fe;
         urd.wid = wid;
-        urd.wt = demos::window_type::invalid;
+        urd.wt = motor::demo::window_type::invalid;
 
-        urd.wt = wid == _twid ? demos::window_type::tool : urd.wt;
-        urd.wt = wid == _dwid ? demos::window_type::debug : urd.wt;
-        urd.wt = wid == _rwid ? demos::window_type::production : urd.wt;
+        urd.wt = wid == _twid ? motor::demo::window_type::tool : urd.wt;
+        urd.wt = wid == _dwid ? motor::demo::window_type::debug : urd.wt;
+        urd.wt = wid == _rwid ? motor::demo::window_type::production : urd.wt;
 
         urd.first_frame = ff;
         urd.last_frame = lf;
