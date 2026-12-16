@@ -152,6 +152,7 @@ list( APPEND subdirs
     "scene"
     "wire"
     "physics"
+    "demo"
     #${subdirs_header_only}
     )
 
