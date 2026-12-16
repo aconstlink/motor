@@ -1520,6 +1520,8 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                         size_t out_stride = 0;
 
                         {
+                            auto const interpolation_type = sampler.interpolation;
+
                             // cgltf_calc_size( os_ac->type, os_ac->component_type );
                             size_t const os_stride = os_ac->stride;
 
@@ -1569,42 +1571,59 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                             else if( channel.target_path ==
                                      cgltf_animation_path_type::cgltf_animation_path_type_scale )
                             {
-                                using value_t = motor::math::vec3f_t;
-                                using spline_t = motor::math::linear_bezier_spline< value_t >;
-                                using kfs_t = motor::math::keyframe_sequence< spline_t >;
-                                kfs_t kfs;
+#if 0
+                                if( interpolation_type == cgltf_interpolation_type_step )
+                                {
+                                    using value_t = motor::math::vec3f_t;
 
-                                // #1 create keyframes
+                                }
+                                else if( interpolation_type == cgltf_interpolation_type_step )
+#endif
+                                {
+                                    using value_t = motor::math::vec3f_t;
+                                    using spline_t = motor::math::linear_bezier_spline< value_t >;
+                                    using kfs_t = motor::math::keyframe_sequence< spline_t >;
+                                    kfs_t kfs;
 
-                                kfs = cgltf_module_file::keyframe_creator< kfs_t >::fill_kfs(
-                                    num_elems, in_dptr, os_dptr, in_stride, os_stride );
+                                    // #1 create keyframes
 
-                                auto const time_range = kfs.get_time_range();
-                                ret.update_keyframe_time_range( time_range );
+                                    kfs = cgltf_module_file::keyframe_creator< kfs_t >::fill_kfs(
+                                        num_elems, in_dptr, os_dptr, in_stride, os_stride );
 
-                                // we also update the clip itself
-                                animation_datas[ ani_idx ].node->update_time_range(
-                                    motor::scene::animation_clip_node::time_range_t(
-                                        time_range.first, time_range.second ) );
+                                    auto const time_range = kfs.get_time_range();
+                                    ret.update_keyframe_time_range( time_range );
 
-                                // #2 create animation track
+                                    // we also update the clip itself
+                                    animation_datas[ ani_idx ].node->update_time_range(
+                                        motor::scene::animation_clip_node::time_range_t(
+                                            time_range.first, time_range.second ) );
 
-                                auto ani_track = motor::shared(
-                                    motor::scene::animation_track< spline_t >( std::move( kfs ),
-                                        motor::string_t( ani.name ) + ":scale" ) );
+                                    // #2 create animation track
 
-                                // #3 do data slot connections
+                                    auto ani_track = motor::shared(
+                                        motor::scene::animation_track< spline_t >( std::move( kfs ),
+                                            motor::string_t( ani.name ) + ":scale" ) );
 
-                                // animation_clip:time_os -> animation_track:time_is
-                                animation_datas[ ani_idx ].node->borrow_time_ms_os()->connect(
-                                    ani_track->get_is() );
+                                    // #3 do data slot connections
 
-                                ani_track->borrow_os()->connect(
-                                    trafo_composer->ensure_and_get_scaling_is() );
+                                    // animation_clip:time_os -> animation_track:time_is
+                                    animation_datas[ ani_idx ].node->borrow_time_ms_os()->connect(
+                                        ani_track->get_is() );
 
-                                // #4 pass out
+                                    ani_track->borrow_os()->connect(
+                                        trafo_composer->ensure_and_get_scaling_is() );
 
-                                ani_ctrl = motor::move( ani_track );
+                                    // #4 pass out
+
+                                    ani_ctrl = motor::move( ani_track );
+                                }
+                                #if 0
+                                else
+                                {
+                                    motor::log::global_t::warning(
+                                        "[gltf_module] : interpolation type not yet supported" );
+                                }
+                                #endif
                             }
                             else if( channel.target_path ==
                                      cgltf_animation_path_type::
