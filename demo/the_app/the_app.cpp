@@ -6,10 +6,14 @@
 using namespace motor::demo;
 
 //******************************************************************************************************
-the_app::the_app( motor::demo::scene_manager_rref_t sm ) noexcept : _sm( std::move( sm ) ) {}
+the_app::the_app( motor::io::path_cref_t base_path, motor::demo::scene_manager_rref_t sm ) noexcept
+    : _base_path( base_path ), _sm( std::move( sm ) )
+{
+}
 
 //******************************************************************************************************
-the_app::the_app( this_rref_t rhv ) noexcept : _sm( std::move( rhv._sm ) )
+the_app::the_app( this_rref_t rhv ) noexcept
+    : _sm( std::move( rhv._sm ) ), _base_path( std::move( rhv._base_path ) )
 {
     _gbuffer_selection = rhv._gbuffer_selection;
     _max_time_milli = rhv._max_time_milli;
@@ -28,7 +32,7 @@ the_app::~the_app( void_t ) noexcept
 void_t the_app::on_init( void_t ) noexcept
 {
     _db =
-        motor::shared( motor::io::database( motor::io::path_t( DATAPATH ), "./working", "data" ) );
+        motor::shared( motor::io::database( _base_path, "./working", "data" ) );
 
     if( this_t::is_tool_mode() )
     {

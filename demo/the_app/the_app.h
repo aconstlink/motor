@@ -64,6 +64,7 @@ class MOTOR_DEMO_API the_app : public motor::application::app
 
   private: // file
 
+    motor::io::path_t _base_path ;
     motor::io::monitor_mtr_t _mon = nullptr;
     motor::io::database_mtr_t _db = nullptr;
 
@@ -137,7 +138,7 @@ class MOTOR_DEMO_API the_app : public motor::application::app
   public:
 
     the_app( void_t ) noexcept {}
-    the_app( motor::demo::scene_manager_rref_t ) noexcept;
+    the_app( motor::io::path_cref_t base_path, motor::demo::scene_manager_rref_t ) noexcept;
     the_app( this_rref_t ) noexcept;
     virtual ~the_app( void_t ) noexcept;
 };
