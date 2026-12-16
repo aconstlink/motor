@@ -7,7 +7,6 @@
 motor is my personal C++20 real-time framework for graphics, tooling, runtime systems, and interactive applications.
 
 I build motor for my own demos and game projects, and to explore how the systems behind them fit together. 
-Applications can use the graphics layer directly or build on the scene graph.
 
 ![motor demos: a wave of cubes, a mountain lake, and frustum culling with color-coded bounding boxes](docs/images/motor-overview.png)
 
@@ -82,7 +81,7 @@ X: **NO** new features are vibed into existence
 But, and please don't hate the project for that, I worked many many years on the engine:
 
 1. Finding bugs: Just having the AI find the bugs is a tremendous help. 
-2. Technical discussions: But I always suggest something. I do have to have my own ideas and opinions.
+2. Technical discussions: But I always suggest something. I do have to have my own ideas and opinions => issues are created
 3. Writing separate [test applications](https://github.com/aconstlink/motor_ai_suites) : So many thing can go wrong and I (and motor) just need the tests in addition to my own hand-written [test applications](https://github.com/aconstlink/motor_suites). Non of the AI code will see any production light of day.
 4. Writing the Wiki: I read all of it and I do also do corrections. And it is mainly for me. No one will read the wiki anyways...
 
