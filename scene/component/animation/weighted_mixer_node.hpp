@@ -120,9 +120,11 @@ class weighted_mixer_node : public motor::wire::funk_node_named_t
 
         for( auto const & p : _pairs )
         {
-            float_t const w = std::abs( p.weight->pull_data() );
+            p.weight->pull_data() ;
+            float_t const w = std::abs( p.weight->get_value_and_reset() );
 
-            auto const & pose = p.pose->pull_data();
+            p.pose->pull_data() ;
+            auto const & pose = p.pose->get_value_and_reset();
 
             if( p.mm == this_t::mix_mode::blend )
             {
@@ -140,7 +142,7 @@ class weighted_mixer_node : public motor::wire::funk_node_named_t
                 // result.translation += pose.translation * w;
                 result.rotation *= motor::math::interpolation< pose_t::rotation_t >::linear(
                     _rest.rotation, pose.rotation, w );
-                // result.scale += pose.scale * w;
+                //result.scale += pose.scale * w;
             }
         }
         _out->set_value( result.to_transformation() );

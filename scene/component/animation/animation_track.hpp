@@ -95,8 +95,11 @@ class animation_track : public animation_controller
 
     void_t evaluate( void_t ) noexcept
     {
-        auto const ts = _is->pull_data();
-        _os->set_and_exchange( _kfs( ts ) );
+        if( _is->has_changed() )
+        {
+            auto const ts = _is->get_value_and_reset();
+            _os->set_and_exchange( _kfs( ts ) );
+        }
     }
 };
 

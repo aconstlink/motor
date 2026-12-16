@@ -70,12 +70,16 @@ class animation_clip_node : public motor::wire::funk_node_named_t
         }
         else if( self->_time_ms_is->has_changed() )
         {
-            self->_time_sec_os->set_value( self->_time_ms_is->get_value_and_reset() / 1000.0f );
-            self->_time_ms_os->set_value( self->_time_ms_is->get_value_and_reset() );
+            auto const v = self->_time_ms_is->get_value_and_reset() ;
+            self->_time_sec_os->set_value( v / 1000.0f );
+            self->_time_ms_os->set_value( v );
         }
 
         // @todo reset changed flag missing
-        self->_weight_os->set_value( self->_weight_is->pull_data() );
+        if( self->_weight_is->has_changed() )
+        {
+            self->_weight_os->set_value( self->_weight_is->get_value_and_reset() );
+        }        
     } )
     {
         _time_ms_is = motor::shared( time_ms_is_t( 0 ) );
