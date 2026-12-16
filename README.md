@@ -7,7 +7,6 @@
 motor is my personal C++20 real-time framework for graphics, tooling, runtime systems, and interactive applications.
 
 I build motor for my own demos and game projects, and to explore how the systems behind them fit together. 
-Applications can use the graphics layer directly or build on the scene graph.
 
 ![motor demos: a wave of cubes, a mountain lake, and frustum culling with color-coded bounding boxes](docs/images/motor-overview.png)
 
