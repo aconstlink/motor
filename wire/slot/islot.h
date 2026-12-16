@@ -44,6 +44,9 @@ class MOTOR_WIRE_API ioutput_slot : public islot
         motor::wire::iinput_slot_ptr_t, bool_t const propagate = true ) noexcept = 0;
     virtual bool_t connect(
         motor::wire::iinput_slot_mtr_safe_t, bool_t const propagate = true ) noexcept = 0;
+
+    // connects to all connected input slots
+    virtual bool_t connect_to_inputs( motor::core::mtr_safe< ioutput_slot > ) noexcept = 0 ;
 };
 motor_typedef( ioutput_slot );
 

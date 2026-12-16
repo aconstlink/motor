@@ -111,6 +111,19 @@ class output_slot : public ioutput_slot
         return false;
     }
 
+    virtual bool_t connect_to_inputs( motor::core::mtr_safe< ioutput_slot > os ) noexcept 
+    {
+        if( os == this ) return true ;
+
+        for( auto * in_s : _inputs )
+        {
+            os->connect( motor::share( in_s ) ) ;
+        }
+
+        motor::release( motor::move( os ) ) ;
+        return true ;
+    }
+
     this_ref_t operator=( T const & v ) noexcept
     {
         _value = v;
