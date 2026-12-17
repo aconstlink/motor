@@ -2,24 +2,25 @@
 # SPDX-License-Identifier: MIT
 
 set( sources
-    api.h
-    typedefs.h
-    types.hpp
+    "api.h"
+    "typedefs.h"
+    "types.hpp"
 
-    audio_analysis.h
-    audio_analysis.cpp
+    "audio_analysis.h"
+    "audio_analysis.cpp"
 
-    scene/iscene.h
-    scene/dummy_scene.hpp
-    scene/simple_gltf_scene.hpp
-    scene/stalled_scene.hpp
-    scene/scene_manager.h
-    scene/scene_manager.cpp
+    "scene/iscene.h"
+    "scene/dummy_scene.hpp"
+    "scene/simple_gltf_scene.hpp"
+    "scene/stalled_scene.hpp"
+    "scene/scene_manager.h"
+    "scene/scene_manager.cpp"
+    "scene/loader.hpp"
 
-    the_app/the_app.h
-    the_app/the_app.cpp
-    the_app/on_audio.cpp
-    the_app/on_tool.cpp
+    "the_app/the_app.h"
+    "the_app/the_app.cpp"
+    "the_app/on_audio.cpp"
+    "the_app/on_tool.cpp"
     )
 
 motor_vs_src_dir( sources )
