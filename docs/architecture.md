@@ -19,7 +19,8 @@ separately, using the identity of the import and node, not just a clip name.
 [graph_view_wire::build](../tool/imgui/graph_view_wire.cpp) builds tiers from
 one start node. Rebuild after changing topology. A disconnected import can be
 absent entirely; a similarly named clip in another import can still be visible.
-A drawn link is not evidence that the desired value arrived.
+A drawn link is not evidence that the desired value arrived. See the
+[viewer rebuild path](tools.md#what-the-wire-graph-actually-shows).
 
 ### One wire evaluation
 
@@ -32,10 +33,12 @@ A drawn link is not evidence that the desired value arrived.
 3. [input_slot](../wire/slot/input_slot.h) has one source. Connecting a new
    compatible output replaces the old one and copies the current value even
    if the producer is clean. This does not rewire task dependencies.
-4. Dirty means **written**, not numerically different. `get_value()` and
+4. A push marks an input dirty even for a repeated value. `get_value()` and
    `pull_data()` do not acknowledge the input. Inspect `has_changed()` and
    use `get_value_and_reset()` when consuming a change. Each input has its
    own flag. Some nodes still explicitly pull; the mixer is an example.
+   See the [push and pull table](wire.md#push-is-not-the-same-operation-as-pull)
+   before interpreting a clean flag.
 
 ## From Blender to a world transform
 

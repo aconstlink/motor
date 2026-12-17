@@ -20,10 +20,24 @@ documentation task or a failing test is not permission to change the engine.
 
 ## Pick the investigation path
 
+The motor wiki explains how to use the engine, with concepts, examples
+and workflows across projects. These notes explain how to investigate
+**this checkout**. Keep source paths, ownership boundaries, failure
+modes and focused checks here. For example, document how to connect
+slots in the wiki and where the dirty flag is consumed here. Recheck
+the cited code before relying on an older note.
+
 | Question | Read first |
 | --- | --- |
-| Scene, clip, slots or task edges? | [Architecture and animation flow](docs/architecture.md) |
-| Callback order, queued draws, scene reload? | [Threading and lifetimes](docs/threading.md) |
+| Scene, clip, state or task edges? | [Architecture and animation flow](docs/architecture.md) |
+| Value arrived but no change notification? | [Wire, filters, properties and variable bridges](docs/wire.md) |
+| Missing draw, stale shader values or wrong pass? | [Graphics, MSL, GL4 and D3D11](docs/graphics.md) |
+| Silence, unexpected FFT values or repeated kicks? | [Audio capture, spectrum and onset](docs/audio.md) |
+| Missing asset or stale import? | [I/O, cache, format registry and glTF](docs/io-format.md) |
+| Wrong transform, mesh, box or visibility? | [Math, geometry, cameras and culling](docs/math-geometry.md) |
+| Callback order, window readiness or wakeups? | [Application and desktop platforms](docs/threading.md#application-and-platform-diagnostics) |
+| Queued draws, task waits or scene reload? | [Threading and lifetimes](docs/threading.md) |
+| Missing nodes, zoom, seeking or wrong ImGui texture? | [Canvas, graph viewer, timeline and frontend](docs/tools.md) |
 | Who keeps or releases this pointer? | [Ownership and editing conventions](docs/conventions.md) |
 | How can I reproduce or verify this? | [Build and focused checks](docs/build.md) |
 | Is this intentional or merely how it works now? | [Design decisions](docs/decisions.md) |
