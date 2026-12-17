@@ -87,9 +87,7 @@ struct loader
 
                     ret_item->release();
                     motor::release( motor::move( ret_item ) );
-                }
-
-                motor::release( motor::move( mod_reg ) );
+                }                
             }
             rs->add_child( motor::move( imported_node ) );
             root.add_child( motor::move( rs ) );
