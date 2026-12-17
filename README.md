@@ -78,7 +78,7 @@ APIs and internal systems are still evolving; motor is not a finished SDK.
 
 X: **NO** new features are vibed into existence
 
-But, and please don't hate the project for that, I worked many many years on the engine:
+But I use ChatGPT for the following tasks: (please don't hate the project for that, I worked many many years on the engine)
 
 1. Finding bugs: Just having the AI find the bugs is a tremendous help. 
 2. Technical discussions: But I always suggest something. I do have to have my own ideas and opinions => issues are created
