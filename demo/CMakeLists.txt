@@ -27,8 +27,6 @@ motor_vs_src_dir( sources )
 add_library( ${cur_lib_name} ${MOTOR_LIBRARY_BUILD_TYPE} ${sources} )
 add_library( ${cur_alias_name} ALIAS ${cur_lib_name} )
 
-target_compile_definitions( ${cur_lib_name} PRIVATE DATAPATH="." )
-
 target_link_libraries( ${cur_lib_name}
     PUBLIC motor::application
     PUBLIC motor::platform
