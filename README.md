@@ -85,7 +85,7 @@ But, and please don't hate the project for that, I worked many many years on the
 3. Writing separate [test applications](https://github.com/aconstlink/motor_ai_suites) : So many thing can go wrong and I (and motor) just need the tests in addition to my own hand-written [test applications](https://github.com/aconstlink/motor_suites). Non of the AI code will see any production light of day.
 4. Writing the Wiki: I read all of it and I do also do corrections. And it is mainly for me. No one will read the wiki anyways...
 
-But I do not want to discourage you to avoid this project if you want to use AI for it. Please see and use the AGENTS.md file which should help your AI agent to pick up this project more quickly.
+But I do not want to discourage you to avoid this project if you want to use AI for it. Please see and use the [AGENTS.md](https://github.com/aconstlink/motor/blob/main/AGENTS.md) file which should help your AI agent to pick up this project more quickly.
 
 ## License
 
