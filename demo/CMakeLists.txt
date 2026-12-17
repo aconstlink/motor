@@ -5,7 +5,6 @@ set( sources
     api.h
     typedefs.h
     types.hpp
-    dummy.cpp
 
     audio_analysis.h
     audio_analysis.cpp
