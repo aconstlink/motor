@@ -22,6 +22,12 @@ class time_trafo_node : public motor::wire::funk_node_named_t
     motor_typedefs( motor::wire::output_slot< float_t >, time_os );
     motor_typedefs( motor::wire::output_slot< bool_t >, active_os );
 
+    enum class time_mode
+    {
+        continuous,
+        looped
+    };
+
   private:
 
     // The named slot sheets own the slots. Times are in seconds.
@@ -32,13 +38,19 @@ class time_trafo_node : public motor::wire::funk_node_named_t
     time_os_mtr_t _time_normalized_os = nullptr;
     active_os_mtr_t _active_os = nullptr;
 
+    time_mode _time_mode = this_t::time_mode::continuous;
+
     void_t evaluate( void_t ) noexcept
     {
-        float_t const time = _time_is->get_value_and_reset();
         float_t const start = _start_is->get_value_and_reset();
         float_t const duration = std::abs( _duration_is->get_value_and_reset() );
 
-        float_t const local = time - start;
+        float_t const time = _time_is->get_value_and_reset();
+
+        float_t const local = _time_mode == this_t::time_mode::looped
+                                  ? std::fmod( time - start, duration )
+                                  : time - start;
+
         float_t const normalized = duration > 0.0f ? std::clamp( local / duration, 0.0f, 1.0f )
                                                    : ( local >= 0.0f ? 1.0f : 0.0f );
 
@@ -49,8 +61,10 @@ class time_trafo_node : public motor::wire::funk_node_named_t
 
   public:
 
-    explicit time_trafo_node( motor::string_in_t name = "time_trafo_node" ) noexcept
-        : base_t( name, []( base_t * node ) { static_cast< this_t * >( node )->evaluate(); } )
+    explicit time_trafo_node( motor::string_in_t name = "time_trafo_node",
+        this_t::time_mode const tm = this_t::time_mode::continuous ) noexcept
+        : base_t( name, []( base_t * node ) { static_cast< this_t * >( node )->evaluate(); } ),
+          _time_mode( tm )
     {
         _time_is = motor::shared( time_is_t( 0.0f ) );
         _start_is = motor::shared( time_is_t( 0.0f ) );
@@ -74,8 +88,13 @@ class time_trafo_node : public motor::wire::funk_node_named_t
           _duration_is( motor::move( rhv._duration_is ) ),
           _time_local_os( motor::move( rhv._time_local_os ) ),
           _time_normalized_os( motor::move( rhv._time_normalized_os ) ),
-          _active_os( motor::move( rhv._active_os ) )
+          _active_os( motor::move( rhv._active_os ) ), _time_mode( rhv._time_mode )
     {
+    }
+
+    void_t set_time_mode( this_t::time_mode const tm ) noexcept
+    {
+        _time_mode = tm;
     }
 
     time_is_mtr_t borrow_time_is( void_t ) noexcept
