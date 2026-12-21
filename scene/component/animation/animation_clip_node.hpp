@@ -5,6 +5,7 @@
 
 #include <motor/math/typedefs.h>
 #include <motor/wire/node/node.h>
+#include <motor/math/vector/vector2.hpp>
 
 namespace motor::scene
 {
