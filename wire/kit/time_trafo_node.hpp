@@ -5,6 +5,8 @@
 
 #include "../node/node.h"
 
+#include <motor/math/utility/fn.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -42,21 +44,27 @@ class time_trafo_node : public motor::wire::funk_node_named_t
 
     void_t evaluate( void_t ) noexcept
     {
+        using fn_t = motor::math::fn< float_t >;
+
         float_t const start = _start_is->get_value_and_reset();
-        float_t const duration = std::abs( _duration_is->get_value_and_reset() );
+        float_t const duration = std::max( std::abs( _duration_is->get_value_and_reset() ),
+            std::numeric_limits< float_t >::epsilon() );
 
         float_t const time = _time_is->get_value_and_reset();
 
-        float_t const local = _time_mode == this_t::time_mode::looped
-                                  ? std::fmod( time - start, duration )
-                                  : time - start;
+        float_t const dist = ( time - start );
 
-        float_t const normalized = duration > 0.0f ? std::clamp( local / duration, 0.0f, 1.0f )
-                                                   : ( local >= 0.0f ? 1.0f : 0.0f );
+        float_t const local =
+            _time_mode == this_t::time_mode::looped ? std::fmod( dist, duration ) : dist;
+
+        float_t const normalized = fn_t::saturate( local / duration );
 
         _time_local_os->set_value( local );
         _time_normalized_os->set_value( normalized );
-        _active_os->set_value( local >= 0.0f && local < duration );
+
+        float_t const s = fn_t::step( time, start );
+        float_t const p = motor::math::fn< float_t >::pulse( local, 0.0f, duration );
+        _active_os->set_value( p * s > 0.0f );
     }
 
   public:
