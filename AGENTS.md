@@ -1,10 +1,28 @@
 # Working on motor
 
-motor is a hand-written C++20 engine. Follow the author's [AI policy](README.md#ai-usage).
-Discuss technical choices, investigate bugs and help with documentation. Do not
-implement new production features. For bugs, explain the cause and propose a
-minimal fix first. Edit engine code only on explicit request. A review, a
-documentation task or a failing test is not permission to change the engine.
+motor is the author's personal C++20 engine. Follow the [AI policy](README.md#ai-usage).
+The author makes the architectural and API decisions and reviews what goes
+into the engine.
+
+## Scope of assistance
+
+Use **agentic coding**, not **vibe coding**. Work independently within an
+approved task, but make the result easy for the author to inspect and maintain.
+A successful build or a convincing demo does not replace code review.
+
+- Discuss designs, investigate bugs, review code and help with documentation.
+  Edit engine code only on explicit request. A review, a design discussion,
+  a documentation task or a failing test is not permission to change it.
+- For bugs, explain the cause and propose a minimal fix first.
+- You may implement a **small, self-contained engine feature** after agreeing
+  with the author on its behavior, interfaces, scope and how to verify it.
+  Get explicit approval for that specific implementation before editing.
+  Approval for a scaffold covers only the scaffold.
+- Keep the change easy to review. If it needs a broader API change, a new
+  dependency or a refactor outside the agreed scope, stop and ask first.
+- Run focused checks. Explain how the implementation works, its limitations
+  and what you tested. Identify AI-written code in your summary and in any
+  requested commit message or pull request description.
 
 ## Start with the right checkout
 

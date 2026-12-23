@@ -1,17 +1,23 @@
 # Design decisions
 
-These are **author-confirmed choices** recorded on 2026-12-17, not dates of
-implementation. Links show the relevant code or policy. See [architecture](architecture.md)
+These notes record **author-confirmed choices**. The initial notes date from
+2026-12-17. Links show the relevant code or policy. See [architecture](architecture.md)
 for current behavior and [threading](threading.md) for open checks. Keep
 proposals separate until the author confirms them.
 
 ## AI assistance and test isolation
 
-The author wants to design and write engine features personally. Use AI for
-diagnosis, technical discussion, documentation and additional tests. Keep
-generated test applications in `motor_ai_suites` instead of mixing them into
-production or the hand-written `motor_suites`. Revisit only on an explicit
-change to the [project policy](../README.md#ai-usage).
+The [AI policy](../README.md#ai-usage) calls this approach **agentic coding**.
+The author owns the architecture, interfaces and acceptance of engine changes.
+An agent can implement and test a small, self-contained feature within an
+explicitly agreed scope. The author reviews the code and the evidence that
+it works. Keeping each change small makes it practical to understand and
+maintain the result.
+
+Keep AI-generated test applications in `motor_ai_suites`, separate from
+production code and the hand-written `motor_suites`. Permission to write a
+test does not authorize an engine change. See [AGENTS.md](../AGENTS.md#scope-of-assistance)
+for the approval and review procedure.
 
 ## A reusable demo layer, not a second application framework
 

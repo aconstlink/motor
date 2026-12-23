@@ -76,16 +76,27 @@ APIs and internal systems are still evolving; motor is not a finished SDK.
 
 ## AI Usage
 
-X: **NO** new features are vibed into existence
+Building motor is how I explore engine design. I make the architectural
+decisions, design the interfaces and write most of the code myself.
 
-But I use ChatGPT for the following tasks: (please don't hate the project for that, I worked many many years on the engine)
+I use **agentic coding**, not **vibe coding**. For me, the difference is
+that a working result alone isn't enough. I want to understand the code
+and be able to maintain it myself.
 
-1. Finding bugs: Just having the AI find the bugs is a tremendous help. 
-2. Technical discussions: But I always suggest something. I do have to have my own ideas and opinions => issues are created
-3. Writing separate [test applications](https://github.com/aconstlink/motor_ai_suites) : So many thing can go wrong and I (and motor) just need the tests in addition to my own hand-written [test applications](https://github.com/aconstlink/motor_suites). Non of the AI code will see any production light of day.
-4. Writing the Wiki: I read all of it and I do also do corrections. And it is mainly for me. No one will read the wiki anyways...
+I use ChatGPT to discuss technical ideas, track down bugs and help with
+documentation. One of the most useful parts of that collaboration is testing:
+while I work on the engine, ChatGPT can build a small application that
+reproduces a bug or checks a rendering path. I keep those tests in
+[motor_ai_suites](https://github.com/aconstlink/motor_ai_suites), separate
+from my [hand-written tests](https://github.com/aconstlink/motor_suites).
 
-But I do not want to discourage you to avoid this project if you want to use AI with it. Please see and use the [AGENTS.md](https://github.com/aconstlink/motor/blob/main/AGENTS.md) file which should help your AI agent to pick up this project more quickly.
+For a small, self-contained engine feature, I may delegate the implementation
+to a coding agent. I define the scope, the expected behavior and how to
+verify it. The agent implements the change, runs focused tests and explains
+the trade-offs. I review the diff and the test results before deciding
+what goes into motor.
+
+See [AGENTS.md](AGENTS.md) for the guidelines I use when working with AI.
 
 ## License
 
