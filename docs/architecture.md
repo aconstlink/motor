@@ -52,7 +52,8 @@ can both contain `satellite.rotate`. Resolve it in the intended import.
   merger. The merger is a task join, not a pose blender. Without animations
   there is a direct start-to-merger path.
 - **Data:** one [clip](../scene/component/animation/animation_clip_node.hpp)
-  per glTF animation publishes time to tracks and weight to the affected mixers.
+  per glTF animation publishes time to tracks and weight and mix mode to the
+  affected mixers.
   Multiple objects can share the clip. Channels targeting the same transform
   in that clip share a [composer](../wire/kit/trafo3_composer.hpp). Other
   clips get separate composers for that transform.
@@ -62,15 +63,20 @@ can both contain `satellite.rotate`. Resolve it in the intended import.
   visibility switch.
 - **Weights:** the export-to-caller loop initializes **every** animation
   weight to 1, despite the preceding first-clip special case. Select the
-  desired weights explicitly. The animation extra `motor.mix_mode` selects
-  `blend` (default) or `additive`.
+  desired weights explicitly. The animation extra `motor.mix_mode` initializes
+  the clip's `mix_mode` slot to `blend` (default) or `additive`.
 - **Mixing:** [weighted_mixer_node::mix](../scene/component/animation/weighted_mixer_node.hpp)
-  starts at rest and processes pairs in order using absolute weights, without
-  normalizing their sum. `blend` interpolates the running TRS toward each pose;
-  a later weight of 1 replaces earlier blends. `additive` currently multiplies
-  the running rotation by the interpolation from rest to the sampled rotation.
-  It does not add translation or scale, or explicitly remove a non-identity
-  rest rotation. Do not assume Blender NLA semantics.
+  first sums the absolute `blend` weights per target. The rest pose contributes
+  `max(0, 1 - sum)`. Each nonzero blend uses `weight / accumulated_weight`
+  including the rest weight and the current layer. Translation and scale are
+  weighted averages. Rotation uses motor's pairwise SLERP, so three or more
+  contributing rotations can still depend on insertion order.
+  Then `additive` uses its own weights outside that sum, in insertion order.
+  Each layer interpolates from identity to its local change from rest:
+  add the translation difference, post-multiply by the rotation delta
+  (`conjugate(rest) * sample` for unit quaternions), and multiply by the
+  per-axis scale ratio (`sample / rest`). A zero rest scale leaves that axis
+  unchanged. Channels seeded with the rest pose contribute no change.
 
 [trafo_visitor](../scene/visitor/trafo_visitor.cpp) composes `parent * local`,
 updates computed transforms and propagates world data to components. Imported

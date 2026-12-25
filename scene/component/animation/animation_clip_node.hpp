@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "animation_mix_mode.hpp"
+
 #include <motor/math/typedefs.h>
 #include <motor/wire/node/node.h>
 #include <motor/math/vector/vector2.hpp>
@@ -22,6 +24,9 @@ class animation_clip_node : public motor::wire::funk_node_named_t
     motor_typedefs( motor::wire::output_slot< motor::math::time_ms_t >, time_ms_os );
     motor_typedefs( motor::wire::input_slot< float_t >, weight_is );
     motor_typedefs( motor::wire::output_slot< float_t >, weight_os );
+    using mix_mode = motor::scene::animation_mix_mode;
+    motor_typedefs( motor::wire::input_slot< mix_mode >, mix_mode_is );
+    motor_typedefs( motor::wire::output_slot< mix_mode >, mix_mode_os );
 
     using time_range_t = motor::math::vector2< motor::math::time_ms_t >;
 
@@ -43,6 +48,8 @@ class animation_clip_node : public motor::wire::funk_node_named_t
     time_ms_os_mtr_t _time_ms_os = nullptr;
     weight_is_mtr_t _weight_is = nullptr;
     weight_os_mtr_t _weight_os = nullptr;
+    mix_mode_is_mtr_t _mix_mode_is = nullptr;
+    mix_mode_os_mtr_t _mix_mode_os = nullptr;
 
     // the min/max time range of all animation data
     // this clip groups together.
@@ -50,7 +57,8 @@ class animation_clip_node : public motor::wire::funk_node_named_t
 
   public:
 
-    explicit animation_clip_node( motor::string_in_t name ) noexcept
+    explicit animation_clip_node(
+        motor::string_in_t name, mix_mode const mode = mix_mode::blend ) noexcept
         : base_t( name, []( base_t * node )
     {
         auto * self = static_cast< this_t * >( node );
@@ -76,11 +84,15 @@ class animation_clip_node : public motor::wire::funk_node_named_t
             self->_time_ms_os->set_value( v );
         }
 
-        // @todo reset changed flag missing
         if( self->_weight_is->has_changed() )
         {
             self->_weight_os->set_value( self->_weight_is->get_value_and_reset() );
-        }        
+        }
+
+        if( self->_mix_mode_is->has_changed() )
+        {
+            self->_mix_mode_os->set_value( self->_mix_mode_is->get_value_and_reset() );
+        }
     } )
     {
         _time_ms_is = motor::shared( time_ms_is_t( 0 ) );
@@ -89,23 +101,30 @@ class animation_clip_node : public motor::wire::funk_node_named_t
         _time_sec_os = motor::shared( time_sec_os_t( 0.0f ) );
         _weight_is = motor::shared( weight_is_t( 1.0f ) );
         _weight_os = motor::shared( weight_os_t( 1.0f ) );
+        _mix_mode_is = motor::shared( mix_mode_is_t( mode ) );
+        _mix_mode_os = motor::shared( mix_mode_os_t( mode ) );
 
         inputs().add( "time_sec", motor::share_unsafe( _time_sec_is ) );
         inputs().add( "time_ms", motor::share_unsafe( _time_ms_is ) );
         inputs().add( "weight", motor::share_unsafe( _weight_is ) );
+        inputs().add( "mix_mode", motor::share_unsafe( _mix_mode_is ) );
         outputs().add( "time_ms", motor::share_unsafe( _time_ms_os ) );
         outputs().add( "time_sec", motor::share_unsafe( _time_sec_os ) );
         outputs().add( "weight", motor::share_unsafe( _weight_os ) );
+        outputs().add( "mix_mode", motor::share_unsafe( _mix_mode_os ) );
     }
 
     animation_clip_node( this_cref_t ) = delete;
     animation_clip_node( this_rref_t rhv ) noexcept
-        : base_t( std::move( rhv ) ), _time_ms_is( motor::move( rhv._time_ms_is ) ),
+        : base_t( std::move( rhv ) ), _im_sec_is( rhv._im_sec_is ),
+          _time_sec_is( motor::move( rhv._time_sec_is ) ),
+          _time_sec_os( motor::move( rhv._time_sec_os ) ),
+          _time_ms_is( motor::move( rhv._time_ms_is ) ),
           _time_ms_os( motor::move( rhv._time_ms_os ) ),
           _weight_is( motor::move( rhv._weight_is ) ), _weight_os( motor::move( rhv._weight_os ) ),
-          _time_range( std::move( rhv._time_range ) ),
-          _time_sec_is( motor::move( rhv._time_sec_is ) ),
-          _time_sec_os( motor::move( rhv._time_sec_os ) ), _im_sec_is( rhv._im_sec_is )
+          _mix_mode_is( motor::move( rhv._mix_mode_is ) ),
+          _mix_mode_os( motor::move( rhv._mix_mode_os ) ),
+          _time_range( std::move( rhv._time_range ) )
     {
     }
 
@@ -163,6 +182,26 @@ class animation_clip_node : public motor::wire::funk_node_named_t
     weight_os_mtr_safe_t get_weight_os() noexcept
     {
         return motor::share( _weight_os );
+    }
+
+    mix_mode_is_mtr_t borrow_mix_mode_is() noexcept
+    {
+        return _mix_mode_is;
+    }
+
+    mix_mode_os_mtr_t borrow_mix_mode_os() noexcept
+    {
+        return _mix_mode_os;
+    }
+
+    mix_mode_is_mtr_safe_t get_mix_mode_is() noexcept
+    {
+        return motor::share( _mix_mode_is );
+    }
+
+    mix_mode_os_mtr_safe_t get_mix_mode_os() noexcept
+    {
+        return motor::share( _mix_mode_os );
     }
 
     void_t update_time_range( this_t::time_range_t const & tr ) noexcept

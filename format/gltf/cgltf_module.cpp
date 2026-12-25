@@ -1321,8 +1321,6 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                     motor::string_t name;
                     motor::scene::animation_clip_node_mtr_t node = nullptr;
                     motor::wire::os_float_mtr_t weight = nullptr;
-                    motor::scene::weighted_mixer_node_t::mix_mode mm =
-                        motor::scene::weighted_mixer_node_t::mix_mode::blend;
                 };
                 motor::vector< per_animation_data > animation_datas;
 
@@ -1332,10 +1330,19 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                 {
                     auto const & ani = data->animations[ ani_idx ];
 
+                    using mix_mode = motor::scene::animation_mix_mode;
+                    auto mode = mix_mode::blend;
+                    if( ani.extras.data )
+                    {
+                        auto const extras = nlohmann::json::parse( ani.extras.data );
+                        auto const it = extras.find( "motor.mix_mode" );
+                        if( it != extras.end() && *it == "additive" ) mode = mix_mode::additive;
+                    }
+
                     // clip node
                     {
                         motor::scene::animation_clip_node_t clip(
-                            motor::string_t( ani.name ) + ":clip" );
+                            motor::string_t( ani.name ) + ":clip", mode );
                         animation_datas[ ani_idx ].node = motor::shared( std::move( clip ) );
                         animation_datas[ ani_idx ].name = motor::string_t( ani.name );
                     }
@@ -1344,28 +1351,6 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                     {
                         animation_datas[ ani_idx ].weight =
                             motor::shared( motor::wire::os_float_t( 0.0f ) );
-                    }
-
-                    // check animation extras
-                    if( ani.extras.data )
-                    {
-                        using json = nlohmann::json;
-
-                        json extras = json::parse( ani.extras.data );
-                        auto const type_iter = extras.find( "motor.mix_mode" );
-                        if( type_iter != extras.end() )
-                        {
-                            if( *type_iter == "blend" )
-                            {
-                                animation_datas[ ani_idx ].mm =
-                                    motor::scene::weighted_mixer_node::mix_mode::blend;
-                            }
-                            else if( *type_iter == "additive" )
-                            {
-                                animation_datas[ ani_idx ].mm =
-                                    motor::scene::weighted_mixer_node::mix_mode::additive;
-                            }
-                        }
                     }
 
                     using component_to_composer_t =
@@ -1718,10 +1703,12 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
                             // data path:
                             // mixer:trafo_is -> composer:trafo_os
                             // mixer:weight_is -> animation_clip:weight_os
+                            // mixer:mix_mode_is -> animation_clip:mix_mode_os
                             trafo_component->borrow_mixer()->add_input(
                                 trafo_composer->ensure_and_get_os(),
                                 animation_datas[ ani_idx ].node->get_weight_os(),
-                                animation_datas[ ani_idx ].name, animation_datas[ ani_idx ].mm );
+                                animation_datas[ ani_idx ].name,
+                                animation_datas[ ani_idx ].node->get_mix_mode_os() );
                         }
                     }
 
