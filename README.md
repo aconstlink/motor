@@ -74,30 +74,6 @@ on the consuming machine.
 Active development, currently focused on demos and scene-based integration tests.
 APIs and internal systems are still evolving; motor is not a finished SDK.
 
-## AI Usage
-
-Building motor is how I explore engine design. I make the architectural
-decisions, design the interfaces and write most of the code myself.
-
-I use **agentic coding**, not **vibe coding**. For me, the difference is
-that a working result alone isn't enough. I want to understand the code
-and be able to maintain it myself.
-
-I use ChatGPT to discuss technical ideas, track down bugs and help with
-documentation. One of the most useful parts of that collaboration is testing:
-while I work on the engine, ChatGPT can build a small application that
-reproduces a bug or checks a rendering path. I keep those tests in
-[motor_ai_suites](https://github.com/aconstlink/motor_ai_suites), separate
-from my [hand-written tests](https://github.com/aconstlink/motor_suites).
-
-For a small, self-contained engine feature, I may delegate the implementation
-to a coding agent. I define the scope, the expected behavior and how to
-verify it. The agent implements the change, runs focused tests and explains
-the trade-offs. I review the diff and the test results before deciding
-what goes into motor.
-
-See [AGENTS.md](AGENTS.md) for the guidelines I use when working with AI.
-
 ## License
 
 MIT License.
