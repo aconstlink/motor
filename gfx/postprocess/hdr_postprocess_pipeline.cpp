@@ -419,7 +419,10 @@ void_t hdr_postprocess_pipeline::init( void_t ) noexcept
     add_screen_input( tone_color );   // FXAA disabled
 
     _ssao = motor::shared( motor::gfx::ssao_stage_t() );
-    _ssao->init( scene_color, _hdr_fbs[ 0 ]->name() + ".depth" );
+    // Reuse the full-resolution targets before bloom and tone mapping overwrite them.
+    _ssao->init( scene_color, _hdr_fbs[ 0 ]->name() + ".depth", _hdr_fbs[ 0 ]->name() + ".1",
+        this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_0 ),
+        this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_1 ) );
 
     // init tone mapping
     {
@@ -660,7 +663,12 @@ void_t hdr_postprocess_pipeline::render(
         fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
     };
 
-    if( _ssao_enabled ) render_stage( _ssao, framebuffer_type::full_hdr_3 );
+    if( _ssao_enabled )
+    {
+        fe->push( _post_so );
+        _ssao->render( fe, this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_3 ) );
+        fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
+    }
 
     if( _bloom_enabled )
     {
