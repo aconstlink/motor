@@ -81,6 +81,9 @@ alternative approaches, and to assist with specific implementation, debugging,
 and testing tasks. The design and development of motor remain a personal,
 hands-on endeavor.
 
+To be perfectly honest, ChatGPT is the programming buddy I'd always wanted
+but could never find!
+
 ## License
 
 MIT License.
