@@ -74,6 +74,13 @@ on the consuming machine.
 Active development, currently focused on demos and scene-based integration tests.
 APIs and internal systems are still evolving; motor is not a finished SDK.
 
+## AI Usage
+
+I occasionally use AI tools as a sounding board for design ideas, to explore
+alternative approaches, and to assist with specific implementation, debugging,
+and testing tasks. The design and development of motor remain a personal,
+hands-on endeavor.
+
 ## License
 
 MIT License.
