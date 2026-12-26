@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "hdr_postprocess_pipeline.h"
+#include <motor/wire/release.hpp>
 
 using namespace motor::gfx;
 
@@ -18,8 +19,15 @@ hdr_postprocess_pipeline::hdr_postprocess_pipeline( this_rref_t rhv ) noexcept
     : _hdr_so( motor::move( rhv._hdr_so ) ), _zpre_so( motor::move( rhv._zpre_so ) ),
       _post_so( motor::move( rhv._post_so ) ), _post_quad( motor::move( rhv._post_quad ) ),
       _post_fbs( std::move( rhv._post_fbs ) ), _post_fb_dims( std::move( rhv._post_fb_dims ) ),
-      _mts_so( motor::move( rhv._mts_so ) ), _msl( motor::move( rhv._msl ) )
+      _size_changed( rhv._size_changed ), _mts_so( motor::move( rhv._mts_so ) ),
+      _msl( motor::move( rhv._msl ) ), _wdims( rhv._wdims ), _wsize_changed( rhv._wsize_changed ),
+      _scene_color( motor::move( rhv._scene_color ) ), _ssao( motor::move( rhv._ssao ) ),
+      _ssao_enabled( rhv._ssao_enabled ), _bloom_enabled( rhv._bloom_enabled ),
+      _fxaa_enabled( rhv._fxaa_enabled ), _tone_map( motor::move( rhv._tone_map ) ),
+      _brightpass( motor::move( rhv._brightpass ) ), _bloom( motor::move( rhv._bloom ) ),
+      _merge( motor::move( rhv._merge ) ), _fxaa( motor::move( rhv._fxaa ) )
 {
+    rhv._post_fbs.fill( nullptr );
     _hdr_fbs[ 0 ] = motor::move( rhv._hdr_fbs[ 0 ] );
     _hdr_fbs[ 1 ] = motor::move( rhv._hdr_fbs[ 1 ] );
 }
@@ -61,12 +69,15 @@ motor::gfx::postprocess_status_t hdr_postprocess_pipeline::check_status(
     };
 
     auto status = motor::gfx::detail::check_postprocess_shader( fe, _msl, "map_to_screen" );
-    for( auto const next : { check_stage( _brightpass, "brightpass" ),
-             check_stage( _bloom, "bloom" ), check_stage( _merge, "merge" ),
-             check_stage( _tone_map, "tone_map" ), check_stage( _fxaa, "fxaa" ) } )
+    if( _ssao_enabled ) status = status_t::combine( status, check_stage( _ssao, "ssao" ) );
+    if( _bloom_enabled )
     {
-        status = status_t::combine( status, next );
+        status = status_t::combine( status, check_stage( _brightpass, "brightpass" ) );
+        status = status_t::combine( status, check_stage( _bloom, "bloom" ) );
+        status = status_t::combine( status, check_stage( _merge, "merge" ) );
     }
+    status = status_t::combine( status, check_stage( _tone_map, "tone_map" ) );
+    if( _fxaa_enabled ) status = status_t::combine( status, check_stage( _fxaa, "fxaa" ) );
     return status;
 }
 
@@ -224,38 +235,6 @@ void_t hdr_postprocess_pipeline::init( void_t ) noexcept
             mslo.link_geometry( "gfx.postprocess.quad" );
 
             _msl = motor::shared( std::move( mslo ) );
-        }
-
-        // variable sets
-        {
-            {
-                motor::graphics::variable_set_t vars;
-
-                {
-                    auto * var = vars.texture_variable( "tx_map" );
-                    // var->set( "gfx.postprocess.framebuffer.0" );
-                    var->set( "gfx.postprocess.fb.full.hdr.1.0" );
-                }
-
-                _msl->add_variable_set( motor::memory::create_ptr(
-                    std::move( vars ), "[gfx::hdr_post_pipe] : a variable set" ) );
-            }
-
-            // use this varset for temporary display
-            {
-                motor::graphics::variable_set_t vars;
-
-                {
-                    auto * var = vars.texture_variable( "tx_map" );
-                    // set as dummy, so texture variable will be found in the backend
-                    // if not found during configure, the variable can not be set
-                    // at the moment. @see motor #154
-                    var->set( "gfx.postprocess.fb.full.hdr.0.0" );
-                }
-
-                _msl->add_variable_set( motor::memory::create_ptr(
-                    std::move( vars ), "[gfx::hdr_post_pipe] : a variable set" ) );
-            }
         }
     }
 
@@ -422,16 +401,39 @@ void_t hdr_postprocess_pipeline::init( void_t ) noexcept
         }
     }
 
+    auto const scene_color = _hdr_fbs[ 0 ]->name() + ".0";
+    auto const merged_color =
+        this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_1 )->name() + ".0";
+    auto const tone_color =
+        this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_0 )->name() + ".0";
+
+    // Bind all screen sources at configuration time. Slot 1 stays independent for previews.
+    auto const add_screen_input = [ this ]( motor::string_cref_t source )
+    {
+        auto vars = motor::shared( motor::graphics::variable_set_t() );
+        vars->texture_variable( "tx_map" )->set( source );
+        _msl->add_variable_set( motor::move( vars ) );
+    };
+    add_screen_input( merged_color ); // FXAA reuses the merge target
+    add_screen_input( tone_color );   // temporary display
+    add_screen_input( tone_color );   // FXAA disabled
+
+    _ssao = motor::shared( motor::gfx::ssao_stage_t() );
+    _ssao->init( scene_color, _hdr_fbs[ 0 ]->name() + ".depth" );
+
     // init tone mapping
     {
         _tone_map = motor::shared( motor::gfx::tone_map_stage() );
-        _tone_map->init( "gfx.postprocess.fb.full.hdr.1.0" );
+        _tone_map->init( merged_color );
+        // Preserve the selected input even when Bloom is disabled before shader compilation.
+        _tone_map->borrow_inputs().borrow_or_add(
+            "tx_map", motor::shared( color_input_t( merged_color ) ) );
     }
 
     // init brightpass
     {
         _brightpass = motor::shared( motor::gfx::bright_pass_stage() );
-        _brightpass->init( "gfx.postprocess.hdr.framebuffer.0.0" );
+        _brightpass->init( scene_color );
     }
 
     // init bloom
@@ -442,49 +444,58 @@ void_t hdr_postprocess_pipeline::init( void_t ) noexcept
         _bloom = motor::shared( motor::gfx::bloom_stage() );
         _bloom->init( w, h );
 
-        // level 1 downsample should read the render target the bright pass wrote into
-        _bloom->set_read_render_target_for_down(
-            motor::gfx::bloom_stage_t::level_type::level_1, "gfx.postprocess.fb.full.hdr.1.0" );
-        _bloom->set_read_render_target_for_down(
-            motor::gfx::bloom_stage_t::level_type::level_2, "gfx.postprocess.fb.half.hdr.0.0" );
-        _bloom->set_read_render_target_for_down(
-            motor::gfx::bloom_stage_t::level_type::level_3, "gfx.postprocess.fb.quater.hdr.0.0" );
-        _bloom->set_read_render_target_for_down(
-            motor::gfx::bloom_stage_t::level_type::level_4, "gfx.postprocess.fb.eigth.hdr.0.0" );
-        _bloom->set_read_render_target_for_down( motor::gfx::bloom_stage_t::level_type::level_5,
-            "gfx.postprocess.fb.sixteenth.hdr.0.0" );
+        using level_t = motor::gfx::bloom_stage_t::level_type;
+        using fb_t = framebuffer_type;
+        auto const bind_level = [ this ]( level_t level, fb_t down_source, fb_t up_source )
+        {
+            _bloom->set_read_render_target_for_down(
+                level, this_t::borrow_post_framebuffer( down_source )->name() + ".0" );
+            _bloom->set_read_render_target_for_up(
+                level, this_t::borrow_post_framebuffer( up_source )->name() + ".0" );
+        };
 
-        // upsampling working the other way around.
-        _bloom->set_read_render_target_for_up(
-            motor::gfx::bloom_stage_t::level_type::level_1, "gfx.postprocess.fb.half.hdr.0.0" );
-        _bloom->set_read_render_target_for_up(
-            motor::gfx::bloom_stage_t::level_type::level_2, "gfx.postprocess.fb.quater.hdr.0.0" );
-        _bloom->set_read_render_target_for_up(
-            motor::gfx::bloom_stage_t::level_type::level_3, "gfx.postprocess.fb.eigth.hdr.0.0" );
-        _bloom->set_read_render_target_for_up( motor::gfx::bloom_stage_t::level_type::level_4,
-            "gfx.postprocess.fb.sixteenth.hdr.0.0" );
-        _bloom->set_read_render_target_for_up(
-            motor::gfx::bloom_stage_t::level_type::level_5, "gfx.postprocess.fb.5.0" ); // not used.
+        // Backends resolve every set at configuration, including the unused end levels.
+        bind_level( level_t::level_0, fb_t::full_hdr_1, fb_t::full_hdr_2 );
+        bind_level( level_t::level_1, fb_t::full_hdr_1, fb_t::half_hdr );
+        bind_level( level_t::level_2, fb_t::half_hdr, fb_t::quater_hdr );
+        bind_level( level_t::level_3, fb_t::quater_hdr, fb_t::eigth_hdr );
+        bind_level( level_t::level_4, fb_t::eigth_hdr, fb_t::sixteenth_hdr );
+        bind_level( level_t::level_5, fb_t::sixteenth_hdr, fb_t::sixteenth_hdr );
     }
 
     // init merge
     {
         _merge = motor::shared( motor::gfx::merge_stage() );
         // merge hdr scene and bloom
-        _merge->init( "gfx.postprocess.hdr.framebuffer.0.0", "gfx.postprocess.fb.full.hdr.2.0" );
+        _merge->init( scene_color,
+            this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_2 )->name() + ".0" );
+    }
+
+    // Both branches must sample the same scene. Merge builds its bridge on compilation.
+    {
+        _scene_color = motor::shared( color_source_t( scene_color ) );
+        _brightpass->borrow_inputs().connect( "tx_map", motor::share( _scene_color ) );
+        auto * input = _merge->borrow_inputs().borrow_or_add(
+            "tx_a", motor::shared( color_input_t( scene_color ) ) );
+        input->connect( motor::share( _scene_color ) );
     }
 
     // init fxaa
     {
         _fxaa = motor::shared( motor::gfx::fxaa_stage_t() );
         // take rt from tone mapping stage
-        _fxaa->init( "gfx.postprocess.fb.full.hdr.0.0" );
+        _fxaa->init( tone_color );
     }
 }
 
 //***************************************************
 void_t hdr_postprocess_pipeline::release( void_t ) noexcept
 {
+    motor::wire::release( motor::move( _scene_color ) );
+    motor::release( motor::move( _ssao ) );
+    _ssao_enabled = false;
+    _bloom_enabled = true;
+    _fxaa_enabled = true;
     motor::release( motor::move( _post_quad ) );
     motor::release( motor::move( _post_so ) );
     motor::release( motor::move( _hdr_fbs[ 0 ] ) );
@@ -532,31 +543,18 @@ void_t hdr_postprocess_pipeline::init_render( motor::graphics::gen4::frontend_pt
     fe->configure< motor::graphics::state_object_t >( _hdr_so );
     fe->configure< motor::graphics::state_object_t >( _zpre_so );
 
+    _ssao->init_graphics( fe );
     _tone_map->init_graphics( fe );
     _brightpass->init_graphics( fe );
     _bloom->init_graphics( fe );
     _merge->init_graphics( fe );
     _fxaa->init_graphics( fe );
-
-    auto the_render_funk( []() {} );
-
-    _check_render = [ this ]( motor::graphics::gen4::frontend_ptr_t fe )
-    {
-        if( this->check_status( fe ).result == motor::graphics::result::ok )
-        {
-            this->_check_render = [ = ]( motor::graphics::gen4::frontend_ptr_t fe )
-            {
-                return true;
-            };
-            return true;
-        }
-        return false;
-    };
 }
 
 //***************************************************
 void_t hdr_postprocess_pipeline::release_render( motor::graphics::gen4::frontend_ptr_t fe ) noexcept
 {
+    _ssao->release_graphics( fe );
     _tone_map->release_graphics( fe );
     _brightpass->release_graphics( fe );
     _bloom->release_graphics( fe );
@@ -579,10 +577,44 @@ void_t hdr_postprocess_pipeline::release_render( motor::graphics::gen4::frontend
 }
 
 //***************************************************
+void_t hdr_postprocess_pipeline::set_ssao(
+    bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept
+{
+    if( enabled ) _ssao->set_projection( projection );
+    if( enabled == _ssao_enabled ) return;
+
+    _ssao_enabled = enabled;
+    auto * source = enabled ? this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_3 )
+                            : _hdr_fbs[ 0 ];
+    _scene_color->set_and_exchange( source->name() + ".0" );
+}
+
+//***************************************************
+void_t hdr_postprocess_pipeline::set_bloom_enabled( bool_t const enabled ) noexcept
+{
+    if( enabled == _bloom_enabled ) return;
+    _bloom_enabled = enabled;
+
+    auto * input = _tone_map->borrow_inputs().borrow_by_cast< color_input_t >( "tx_map" );
+    if( enabled )
+    {
+        input->disconnect();
+        input->set_value(
+            this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_1 )->name() + ".0" );
+    }
+    else
+    {
+        // Follow subsequent SSAO changes directly while the entire bloom chain is bypassed.
+        input->connect( motor::share( _scene_color ) );
+    }
+}
+
+//***************************************************
 void_t hdr_postprocess_pipeline::render(
     motor::graphics::gen4::frontend_ptr_t fe, bool_t const temp ) noexcept
 {
-    if( !_check_render( fe ) )
+    // A newly enabled stage may still be compiling on this frontend.
+    if( this_t::check_status( fe ).state != motor::gfx::postprocess_status_t::state_type::ready )
     {
         return;
     }
@@ -619,15 +651,20 @@ void_t hdr_postprocess_pipeline::render(
         _size_changed = false;
     }
 
-    // stages
+    auto const render_stage = [ this, fe ]( auto * stage, framebuffer_type const target )
     {
-        {
-            fe->use( _post_fbs[ 1 ] );
-            fe->push( _post_so );
-            _brightpass->render( fe );
-            fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
-            fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
-        }
+        fe->use( this_t::borrow_post_framebuffer( target ) );
+        fe->push( _post_so );
+        stage->render( fe );
+        fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
+        fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
+    };
+
+    if( _ssao_enabled ) render_stage( _ssao, framebuffer_type::full_hdr_3 );
+
+    if( _bloom_enabled )
+    {
+        render_stage( _brightpass, framebuffer_type::full_hdr_1 );
 
         fe->push( _post_so );
 
@@ -696,32 +733,11 @@ void_t hdr_postprocess_pipeline::render(
 
         fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
 
-        {
-            fe->use( _post_fbs[ 1 ] );
-            fe->push( _post_so );
-            _merge->render( fe );
-            fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
-            fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
-        }
-
-        {
-            fe->use( _post_fbs[ 0 ] );
-            fe->push( _post_so );
-            _tone_map->render( fe );
-            fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
-            fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
-        }
-
-#if 1
-        {
-            fe->use( _post_fbs[ 1 ] );
-            fe->push( _post_so );
-            _fxaa->render( fe );
-            fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
-            fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
-        }
-#endif
+        render_stage( _merge, framebuffer_type::full_hdr_1 );
     }
+
+    render_stage( _tone_map, framebuffer_type::full_hdr_0 );
+    if( _fxaa_enabled ) render_stage( _fxaa, framebuffer_type::full_hdr_1 );
 
     // map to screen
     {
@@ -751,7 +767,7 @@ void_t hdr_postprocess_pipeline::render(
 
         fe->push( _mts_so );
         motor::graphics::gen4::backend::render_detail det;
-        det.varset = temp ? 1 : 0;
+        det.varset = temp ? 1 : ( _fxaa_enabled ? 0 : 2 );
         fe->render( _msl, det );
         fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
     }
@@ -762,6 +778,7 @@ motor::hash_map< motor::string_t, motor::wire::inputs_mtr_t > hdr_postprocess_pi
     void_t ) noexcept
 {
     inputs_map_t ret;
+    ret[ "ssao" ] = &_ssao->borrow_inputs();
     ret[ "tone_map" ] = &_tone_map->borrow_inputs();
 
     return ret;
@@ -774,6 +791,7 @@ hdr_postprocess_pipeline::property_sheets_t hdr_postprocess_pipeline::property_s
     this_t::property_sheets_t ret;
 
     {
+        ret[ "ssao" ] = _ssao->borrow_properties();
         ret[ "tone_map" ] = _tone_map->borrow_properties();
         ret[ "brightpass" ] = _brightpass->borrow_properties();
         ret[ "bloom" ] = _bloom->borrow_properties();

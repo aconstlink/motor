@@ -7,6 +7,7 @@
 #include "../typedefs.h"
 
 #include "tone_map_stage.hpp"
+#include "ssao_stage.hpp"
 #include "bright_pass_stage.hpp"
 #include "bloom_stage.h"
 #include "merge_stage.hpp"
@@ -32,7 +33,7 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
 
   private: // post off-screen
 
-    motor::graphics::framebuffer_object_mtr_t _hdr_fbs[ 2 ];
+    motor::graphics::framebuffer_object_mtr_t _hdr_fbs[ 2 ] = {};
     motor::graphics::state_object_mtr_t _hdr_so = nullptr;
     motor::graphics::state_object_mtr_t _zpre_so = nullptr;
 
@@ -75,12 +76,15 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
     motor::math::vec2ui_t _wdims;
     bool_t _wsize_changed = false;
 
-  private: // render lambda
-    
-    using check_render_funk_t = std::function< bool_t ( motor::graphics::gen4::frontend_ptr_t ) > ;
-    check_render_funk_t _check_render ;
-
   private:
+
+    using color_source_t = motor::wire::output_slot< motor::graphics::texture_variable_data >;
+    using color_input_t = motor::wire::input_slot< motor::graphics::texture_variable_data >;
+    color_source_t * _scene_color = nullptr;
+    motor::gfx::ssao_stage_mtr_t _ssao = nullptr;
+    bool_t _ssao_enabled = false;
+    bool_t _bloom_enabled = true;
+    bool_t _fxaa_enabled = true;
 
     motor::gfx::tone_map_stage_mtr_t _tone_map = nullptr;
     motor::gfx::bright_pass_stage_mtr_t _brightpass = nullptr;
@@ -113,6 +117,16 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
     void_t release( void_t ) noexcept;
     void_t init_render( motor::graphics::gen4::frontend_ptr_t ) noexcept;
     void_t release_render( motor::graphics::gen4::frontend_ptr_t ) noexcept;
+
+    // Off by default. Supply the depth pass projection when the camera changes.
+    void_t set_ssao( bool_t enabled, motor::math::mat4f_cref_t projection ) noexcept;
+
+    // Both are enabled by default. Change the routing after init, before rendering.
+    void_t set_bloom_enabled( bool_t enabled ) noexcept;
+    void_t set_fxaa_enabled( bool_t enabled ) noexcept
+    {
+        _fxaa_enabled = enabled;
+    }
 
     void_t render( motor::graphics::gen4::frontend_ptr_t, bool_t const temp = false ) noexcept;
 

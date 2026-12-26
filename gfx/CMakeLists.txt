@@ -36,6 +36,7 @@ set( sources
 
     "postprocess/hdr_postprocess_pipeline.h"
     "postprocess/postprocess_status.hpp"
+    "postprocess/ssao_stage.hpp"
     "postprocess/hdr_postprocess_pipeline.cpp"
     "postprocess/bloom_stage.h"
     "postprocess/bloom_stage.cpp"
