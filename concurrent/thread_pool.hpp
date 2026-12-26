@@ -6,6 +6,9 @@
 #include "typedefs.h"
 #include "task/task.hpp"
 
+#include <atomic>
+#include <mutex>
+
 namespace motor
 {
     namespace concurrent
@@ -41,16 +44,19 @@ namespace motor
                 motor::vector< motor::concurrent::task_mtr_t > tasks ;
                 std::condition_variable tasks_cv ;
 
-                size_t threads_running = 0 ;
+                std::atomic< size_t > threads_running{ 0 };
                 size_t threads_max = 0 ;
+                // Read under either wait mutex. Writers must hold both.
+                bool_t stopping = false;
 
                 shared_data( void_t ) noexcept {}
                 shared_data( this_rref_t rhv ) noexcept
                 {
                     pool = std::move( rhv.pool ) ;
                     tasks = std::move( rhv.tasks ) ;
-                    threads_running = rhv.threads_running ;
+                    threads_running = rhv.threads_running.load();
                     threads_max = rhv.threads_max ;
+                    stopping = rhv.stopping;
                 }
 
                 ~shared_data( void_t ) noexcept
@@ -111,12 +117,10 @@ namespace motor
                 bool_t wait_for_thread_wakeup( void_t ) noexcept
                 {
                     motor::concurrent::lock_t lk( pool_mtx ) ;
-                    while( threads_running >= threads_max ) 
-                    {
-                        pool_cv.wait( lk ) ;
-                        if( threads_max == 0 ) return false ;
-                    }
-                    threads_running++ ;
+                    pool_cv.wait(
+                        lk, [ this ] { return stopping || threads_running < threads_max; } );
+                    if( stopping ) return false;
+                    threads_running++;
 
                     return true ;
                 }
@@ -124,12 +128,8 @@ namespace motor
                 bool_t wait_for_tasks( void_t ) noexcept
                 {
                     motor::concurrent::lock_t lk( tasks_mtx ) ;
-                    while( tasks.size() == 0 ) 
-                    {
-                        tasks_cv.wait( lk ) ;
-                        if( threads_max == 0 ) return false ;
-                    }
-                    return true ;
+                    tasks_cv.wait( lk, [ this ] { return stopping || !tasks.empty(); } );
+                    return !stopping;
                 }
             } ;
             motor_typedef( shared_data ) ;
@@ -186,10 +186,14 @@ namespace motor
                     {
                         tasks_t tmp_tasks ;
 
-                        while( _sd->threads_max != 0 )
+                        while( _sd->wait_for_thread_wakeup() )
                         {
-                            if( !_sd->wait_for_thread_wakeup() ) break ;
-                            if( !_sd->wait_for_tasks() ) break ;
+
+                            if( !_sd->wait_for_tasks() )
+                            {
+                                _sd->dec_thread_count();
+                                break;
+                            }
 
                             // go into taking tasks loop
                             while( _sd->threads_running <= _sd->threads_max )
@@ -199,8 +203,8 @@ namespace motor
                                 // take task
                                 {
                                     motor::concurrent::lock_guard_t lk( _sd->tasks_mtx ) ;
-                                    if( _sd->tasks.size() == 0 ) break ;
-                                    
+                                    if( _sd->stopping || _sd->tasks.empty() ) break;
+
                                     task = _sd->tasks[0] ;
                                     _sd->tasks[0] = _sd->tasks[_sd->tasks.size()-1] ;
                                     _sd->tasks.resize( _sd->tasks.size() - 1 ) ;
@@ -266,7 +270,11 @@ namespace motor
             void_t shutdown( void_t ) noexcept 
             {
                 if( _sd == nullptr ) return ;
-                _sd->threads_max = 0 ;
+                {
+                    // Publish the stop request before either waiter can go back to sleep.
+                    std::scoped_lock lock( _sd->pool_mtx, _sd->tasks_mtx );
+                    _sd->stopping = true;
+                }
                 _sd->tasks_cv.notify_all() ;
                 _sd->pool_cv.notify_all() ;
                 
