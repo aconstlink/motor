@@ -102,13 +102,12 @@ motor::format::future_item_t aseprite_module::import_from( motor::io::location_c
                     int_t const h = item[ "h" ] ;
                 }
 
-                if ( frame_value.contains( "sourceSize" ) )
+                if( frame_value.contains( "sourceSize" ) )
                 {
-                    auto const & item = frame_value[ "sourceSize" ] ;
-                    int_t const x = item[ "x" ] ;
-                    int_t const y = item[ "y" ] ;
-                    int_t const w = item[ "w" ] ;
-                    int_t const h = item[ "h" ] ;
+                    // Only spriteSourceSize contains an offset.
+                    auto const & item = frame_value[ "sourceSize" ];
+                    int_t const w = item[ "w" ];
+                    int_t const h = item[ "h" ];
                 }
 
                 if ( frame_value.contains( "duration" ) )
