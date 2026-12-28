@@ -35,6 +35,7 @@ set( sources
     "util/bounding_volume.hpp"
 
     "postprocess/hdr_postprocess_pipeline.h"
+    "postprocess/postprocess_pass.hpp"
     "postprocess/postprocess_status.hpp"
     "postprocess/ssao_stage.hpp"
     "postprocess/ssdo_stage.hpp"

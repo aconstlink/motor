@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../typedefs.h"
+#include "postprocess_pass.hpp"
 #include "postprocess_status.hpp"
 
 #include <motor/graphics/object/framebuffer_object.h>
@@ -336,21 +337,15 @@ class dof_stage
         fe->release< motor::graphics::msl_object_t >( _resolve );
     }
 
-    void_t render( frontend_t const fe, framebuffer_ptr_t const output ) noexcept
+    void_t render( frontend_t const fe, framebuffer_ptr_t const output,
+        motor::graphics::state_object_mtr_t const state = nullptr ) noexcept
     {
-        using backend_t = motor::graphics::gen4::backend_t;
         _brg->pull_data();
         auto * const source = _gather->borrow_variable_set( 0 ).vs->texture_variable( "tx_color" );
         _resolve->borrow_variable_set( 0 ).vs->texture_variable( "tx_color" )->set( source->get() );
 
-        backend_t::render_detail_t det;
-        fe->use( _scratch );
-        fe->render( _gather, det );
-        fe->unuse( backend_t::unuse_type::framebuffer );
-
-        fe->use( output );
-        fe->render( _resolve, det );
-        fe->unuse( backend_t::unuse_type::framebuffer );
+        detail::render_postprocess_pass( fe, _scratch, state, _gather );
+        detail::render_postprocess_pass( fe, output, state, _resolve );
     }
 
     motor::gfx::postprocess_status_t check_status( frontend_t const fe ) const noexcept

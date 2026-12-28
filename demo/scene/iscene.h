@@ -137,6 +137,12 @@ class MOTOR_DEMO_API iscene
 
     virtual void_t on_render_final_offscreen( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
 
+    // The projection for depth-based effects must match this scene's final depth pass.
+    virtual motor::gfx::generic_camera_cptr_t borrow_final_camera( void_t ) const noexcept
+    {
+        return nullptr;
+    }
+
     virtual void_t on_render_final_depth_pass( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
     virtual void_t on_render_final( motor::demo::iscene::on_render_data_in_t ) noexcept = 0;
 

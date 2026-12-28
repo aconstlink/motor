@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../typedefs.h"
+#include "postprocess_pass.hpp"
 #include "postprocess_status.hpp"
 
 #include <motor/graphics/object/framebuffer_object.h>
@@ -393,20 +394,11 @@ class ssdo_stage
         fe->release< motor::graphics::msl_object_t >( _filter );
     }
 
-    void_t render( frontend_t const fe, framebuffer_ptr_t const output ) noexcept
+    void_t render( frontend_t const fe, framebuffer_ptr_t const output,
+        motor::graphics::state_object_mtr_t const state = nullptr ) noexcept
     {
-        auto const draw =
-            [ fe ]( shader_ptr_t const shader, framebuffer_ptr_t const target, size_t const varset )
-        {
-            fe->use( target );
-            motor::graphics::gen4::backend::render_detail det;
-            det.varset = varset;
-            fe->render( shader, det );
-            fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
-        };
-
         _brg->pull_data();
-        draw( _msl, _mask, 0 );
+        detail::render_postprocess_pass( fe, _mask, state, _msl );
 
         int_t const radius = std::clamp( this_t::input< int_t >( "blur_radius" ), 0, 8 );
         size_t const pass_count = radius > 0 ? 2 : 1;
@@ -425,7 +417,8 @@ class ssdo_stage
                 ->set( std::clamp( this_t::input< float_t >( "normal_power" ), 0.0f, 64.0f ) );
             vs->data_variable< int_t >( "debug_view" )
                 ->set( this_t::input< int_t >( "debug_view" ) );
-            draw( _filter, i + 1 == pass_count ? output : _scratch, i );
+            detail::render_postprocess_pass(
+                fe, i + 1 == pass_count ? output : _scratch, state, _filter, i );
         }
     }
 

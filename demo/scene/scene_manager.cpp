@@ -246,8 +246,12 @@ void_t scene_manager::on_tool( void_t ) noexcept
 
     if( ImGui::Begin( "Post Process" ) )
     {
-        bool_t has_changed = false;
-        for( auto ps : _pp_pipe->property_sheets() )
+        auto sheets = _pp_pipe->property_sheets();
+        bool_t has_changed =
+            motor::tool::imgui_property::handle( "pipeline", *sheets.at( "pipeline" ) );
+        sheets.erase( "pipeline" );
+
+        for( auto const & ps : sheets )
         {
             has_changed |= motor::tool::imgui_property::handle( ps.first, *ps.second );
         }
@@ -563,7 +567,12 @@ void_t scene_manager::on_render_production( render_data_ref_t rd ) noexcept
     d.wt = rd.wt;
     d.fe = rd.fe;
 
-    if( this_t::is_valid_and_init( cur, motor::demo::window_type::production ) )
+    // Postprocessing samples HDR buffer 0, even while a second scene renders to buffer 1.
+    bool_t const ready = this_t::is_valid_and_init( cur, motor::demo::window_type::production );
+    auto const * const camera = ready ? _scenes[ cur ].s->borrow_final_camera() : nullptr;
+    _pp_pipe->set_projection( camera ? &camera->get_proj_matrix() : nullptr );
+
+    if( ready )
     {
         _scenes[ cur ].s->on_render_final_offscreen( d );
 

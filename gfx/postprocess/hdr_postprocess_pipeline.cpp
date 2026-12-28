@@ -22,7 +22,9 @@ hdr_postprocess_pipeline::hdr_postprocess_pipeline( this_rref_t rhv ) noexcept
       _size_changed( rhv._size_changed ), _mts_so( motor::move( rhv._mts_so ) ),
       _msl( motor::move( rhv._msl ) ), _wdims( rhv._wdims ), _wsize_changed( rhv._wsize_changed ),
       _scene_color( motor::move( rhv._scene_color ) ), _ssao( motor::move( rhv._ssao ) ),
-      _ssdo( motor::move( rhv._ssdo ) ), _dof( motor::move( rhv._dof ) ), _ao_mode( rhv._ao_mode ),
+      _ssdo( motor::move( rhv._ssdo ) ), _dof( motor::move( rhv._dof ) ),
+      _pipeline_properties( std::move( rhv._pipeline_properties ) ),
+      _projection( std::move( rhv._projection ) ), _ao_mode( rhv._ao_mode ),
       _dof_enabled( rhv._dof_enabled ), _bloom_enabled( rhv._bloom_enabled ),
       _fxaa_enabled( rhv._fxaa_enabled ), _tone_map( motor::move( rhv._tone_map ) ),
       _brightpass( motor::move( rhv._brightpass ) ), _bloom( motor::move( rhv._bloom ) ),
@@ -108,6 +110,23 @@ void_t hdr_postprocess_pipeline::on_resize( uint_t const w, uint_t const h ) noe
 //***************************************************
 void_t hdr_postprocess_pipeline::init( void_t ) noexcept
 {
+    using ao_property_t = motor::property::generic_property< ao_mode >;
+    static bool_t const registered = []()
+    {
+        ao_property_t::set_strings_funk( []()
+        {
+            static char_cptrc_t labels[] = { "Off", "SSAO", "SSDO" };
+            return std::make_pair( labels, std::size( labels ) );
+        } );
+        return true;
+    }();
+    (void)registered;
+
+    _pipeline_properties.set_value( "AO", _ao_mode );
+    _pipeline_properties.set_value( "DOF", _dof_enabled );
+    _pipeline_properties.set_value( "Bloom", _bloom_enabled );
+    _pipeline_properties.set_value( "FXAA", _fxaa_enabled );
+
     // init quad
     {
         struct vertex
@@ -377,7 +396,8 @@ void_t hdr_postprocess_pipeline::init( void_t ) noexcept
             rss.polygon_s.ss.cm = motor::graphics::cull_mode::back;
 
             rss.clear_s.do_change = true;
-            rss.clear_s.ss.clear_color = motor::math::vec4f_t( 0.0f, 0.0f, 0.0f, 1.0f );
+            // Alpha zero marks pixels without a view normal in attachment 1.
+            rss.clear_s.ss.clear_color = motor::math::vec4f_t( 0.0f, 0.0f, 0.0f, 0.0f );
             rss.clear_s.ss.do_activate = true;
             rss.clear_s.ss.do_color_clear = true;
             rss.clear_s.ss.do_depth_clear = false; // do not clear the depth buffer
@@ -517,6 +537,8 @@ void_t hdr_postprocess_pipeline::release( void_t ) noexcept
     motor::release( motor::move( _ssao ) );
     motor::release( motor::move( _ssdo ) );
     motor::release( motor::move( _dof ) );
+    _pipeline_properties.clear();
+    _projection.reset();
     _ao_mode = ao_mode::off;
     _dof_enabled = false;
     _bloom_enabled = true;
@@ -606,45 +628,82 @@ void_t hdr_postprocess_pipeline::release_render( motor::graphics::gen4::frontend
 }
 
 //***************************************************
+void_t hdr_postprocess_pipeline::set_projection(
+    motor::math::mat4f_cptr_t const projection ) noexcept
+{
+    if( projection )
+        _projection = *projection;
+    else
+        _projection.reset();
+
+    this_t::update_depth_stages();
+}
+
+//***************************************************
 void_t hdr_postprocess_pipeline::set_ssao(
     bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept
 {
-    if( enabled ) _ssao->set_projection( projection );
-    this_t::set_ao_mode( ao_mode::ssao, enabled );
+    this_t::set_ao_mode( ao_mode::ssao, enabled, projection );
 }
 
 //***************************************************
 void_t hdr_postprocess_pipeline::set_ssdo(
     bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept
 {
-    if( enabled ) _ssdo->set_projection( projection );
-    this_t::set_ao_mode( ao_mode::ssdo, enabled );
+    this_t::set_ao_mode( ao_mode::ssdo, enabled, projection );
 }
 
 //***************************************************
-void_t hdr_postprocess_pipeline::set_ao_mode( ao_mode const mode, bool_t const enabled ) noexcept
+void_t hdr_postprocess_pipeline::set_ao_mode(
+    ao_mode const mode, bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept
 {
-    if( !enabled && _ao_mode != mode ) return;
+    ao_mode selected = ao_mode::off;
+    _pipeline_properties.get_value( "AO", selected );
+    if( !enabled && selected != mode ) return;
 
-    bool_t const was_enabled = _ao_mode != ao_mode::off;
-    _ao_mode = enabled ? mode : ao_mode::off;
-
-    // Switching between the two effects keeps the same composite target.
-    if( enabled == was_enabled ) return;
-
-    auto * const source =
-        enabled ? this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_3 ) : _hdr_fbs[ 0 ];
-    _scene_color->set_and_exchange( source->name() + ".0" );
+    _pipeline_properties.set_value( "AO", enabled ? mode : ao_mode::off );
+    if( enabled ) _projection = projection;
+    this_t::update_depth_stages();
 }
 
 //***************************************************
 void_t hdr_postprocess_pipeline::set_dof(
     bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept
 {
-    if( enabled ) _dof->set_projection( projection );
-    if( enabled == _dof_enabled ) return;
+    _pipeline_properties.set_value( "DOF", enabled );
+    if( enabled ) _projection = projection;
+    this_t::update_depth_stages();
+}
 
-    _dof_enabled = enabled;
+//***************************************************
+void_t hdr_postprocess_pipeline::update_depth_stages( void_t ) noexcept
+{
+    ao_mode mode = ao_mode::off;
+    bool_t dof = false;
+    if( _projection )
+    {
+        _pipeline_properties.get_value( "AO", mode );
+        _pipeline_properties.get_value( "DOF", dof );
+
+        if( mode == ao_mode::ssao ) _ssao->set_projection( *_projection );
+        if( mode == ao_mode::ssdo ) _ssdo->set_projection( *_projection );
+        if( dof ) _dof->set_projection( *_projection );
+    }
+
+    // Both AO stages write the same composite. Only entering or leaving AO changes the source.
+    bool_t const was_enabled = _ao_mode != ao_mode::off;
+    bool_t const enabled = mode != ao_mode::off;
+    _ao_mode = mode;
+    if( enabled != was_enabled )
+    {
+        auto * const source = enabled
+                                  ? this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_3 )
+                                  : _hdr_fbs[ 0 ];
+        _scene_color->set_and_exchange( source->name() + ".0" );
+    }
+
+    if( dof == _dof_enabled ) return;
+    _dof_enabled = dof;
     this_t::update_hdr_inputs();
 }
 
@@ -653,8 +712,16 @@ void_t hdr_postprocess_pipeline::set_bloom_enabled( bool_t const enabled ) noexc
 {
     if( enabled == _bloom_enabled ) return;
 
+    _pipeline_properties.set_value( "Bloom", enabled );
     _bloom_enabled = enabled;
     this_t::update_hdr_inputs();
+}
+
+//***************************************************
+void_t hdr_postprocess_pipeline::set_fxaa_enabled( bool_t const enabled ) noexcept
+{
+    _pipeline_properties.set_value( "FXAA", enabled );
+    _fxaa_enabled = enabled;
 }
 
 //***************************************************
@@ -732,16 +799,14 @@ void_t hdr_postprocess_pipeline::render(
     if( _ao_mode != ao_mode::off )
     {
         auto * const output = this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_3 );
-        fe->push( _post_so );
         if( _ao_mode == ao_mode::ssao )
         {
-            _ssao->render( fe, output );
+            _ssao->render( fe, output, _post_so );
         }
         else
         {
-            _ssdo->render( fe, output );
+            _ssdo->render( fe, output, _post_so );
         }
-        fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
     }
 
     if( _bloom_enabled )
@@ -821,9 +886,8 @@ void_t hdr_postprocess_pipeline::render(
     // Reuse the tone mapping target as scratch and Bloom's final upsample as output.
     if( _dof_enabled )
     {
-        fe->push( _post_so );
-        _dof->render( fe, this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_2 ) );
-        fe->pop( motor::graphics::gen4::backend::pop_type::render_state );
+        _dof->render(
+            fe, this_t::borrow_post_framebuffer( framebuffer_type::full_hdr_2 ), _post_so );
     }
 
     render_stage( _tone_map, framebuffer_type::full_hdr_0 );
@@ -883,6 +947,7 @@ hdr_postprocess_pipeline::property_sheets_t hdr_postprocess_pipeline::property_s
     this_t::property_sheets_t ret;
 
     {
+        ret[ "pipeline" ] = &_pipeline_properties;
         ret[ "ssao" ] = _ssao->borrow_properties();
         ret[ "ssdo" ] = _ssdo->borrow_properties();
         ret[ "dof" ] = _dof->borrow_properties();
@@ -898,6 +963,11 @@ hdr_postprocess_pipeline::property_sheets_t hdr_postprocess_pipeline::property_s
 //***************************************************
 void_t hdr_postprocess_pipeline::update_properies( void_t ) noexcept
 {
+    bool_t bloom = _bloom_enabled;
+    _pipeline_properties.get_value( "Bloom", bloom );
+    _pipeline_properties.get_value( "FXAA", _fxaa_enabled );
+    this_t::set_bloom_enabled( bloom );
+    this_t::update_depth_stages();
     _bloom->update_properties();
 }
 

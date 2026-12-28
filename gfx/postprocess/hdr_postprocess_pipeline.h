@@ -24,6 +24,7 @@
 #include <motor/property/property_sheet.hpp>
 
 #include <motor/std/hash_map>
+#include <optional>
 
 namespace motor
 {
@@ -93,6 +94,9 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
     motor::gfx::ssao_stage_mtr_t _ssao = nullptr;
     motor::gfx::ssdo_stage_mtr_t _ssdo = nullptr;
     motor::gfx::dof_stage_mtr_t _dof = nullptr;
+    // The sheet keeps the user's selection while a scene has no depth camera.
+    motor::property::property_sheet_t _pipeline_properties;
+    std::optional< motor::math::mat4f_t > _projection;
     ao_mode _ao_mode = ao_mode::off;
     bool_t _dof_enabled = false;
     bool_t _bloom_enabled = true;
@@ -130,7 +134,10 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
     void_t init_render( motor::graphics::gen4::frontend_ptr_t ) noexcept;
     void_t release_render( motor::graphics::gen4::frontend_ptr_t ) noexcept;
 
-    // AO and DoF default to off. Supply the depth pass projection when the camera changes.
+    // Supply the projection used by the current depth pass. Null suspends AO and DoF.
+    void_t set_projection( motor::math::mat4f_cptr_t const projection ) noexcept;
+
+    // AO and DoF default to off.
     // Enabling one AO stage replaces the other. Disabling an inactive stage has no effect.
     void_t set_ssao( bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept;
     // SSDO requires view normals in HDR attachment 1 (N * 0.5 + 0.5, alpha 0 if invalid).
@@ -138,11 +145,8 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
     void_t set_dof( bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept;
 
     // Both are enabled by default. Change the routing after init, before rendering.
-    void_t set_bloom_enabled( bool_t enabled ) noexcept;
-    void_t set_fxaa_enabled( bool_t enabled ) noexcept
-    {
-        _fxaa_enabled = enabled;
-    }
+    void_t set_bloom_enabled( bool_t const enabled ) noexcept;
+    void_t set_fxaa_enabled( bool_t const enabled ) noexcept;
 
     void_t render( motor::graphics::gen4::frontend_ptr_t, bool_t const temp = false ) noexcept;
 
@@ -164,7 +168,9 @@ class MOTOR_GFX_API hdr_postprocess_pipeline
 
   private:
 
-    void_t set_ao_mode( ao_mode const mode, bool_t const enabled ) noexcept;
+    void_t set_ao_mode(
+        ao_mode const mode, bool_t const enabled, motor::math::mat4f_cref_t projection ) noexcept;
+    void_t update_depth_stages( void_t ) noexcept;
     void_t update_hdr_inputs( void_t ) noexcept;
     motor::graphics::framebuffer_object_mtr_t borrow_post_framebuffer(
         this_t::framebuffer_type const ) noexcept;

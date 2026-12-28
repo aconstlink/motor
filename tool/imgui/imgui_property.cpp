@@ -23,6 +23,20 @@ bool_t imgui_property::handle( motor::string_in_t sheet_name, motor::property::p
         {
             motor::string_t label = name + "##" + sheet_name + "##property" + motor::to_string( id++ ) ;
 
+            // handle bool
+            if( auto * const ptr = dynamic_cast< motor::property::bool_traits_ptr_t >( p ) )
+            {
+                if( ptr->get_hint() != motor::property::editor_hint::check_box ) return;
+
+                bool_t value = ptr->get();
+                if( ImGui::Checkbox( label.c_str(), &value ) )
+                {
+                    ptr->set( value );
+                    ret = true;
+                }
+                return;
+            }
+
             // handle int
             {
                 auto * ptr = dynamic_cast<motor::property::int_traits_ptr_t>( p ) ;
@@ -358,38 +372,32 @@ bool_t imgui_property::handle( motor::string_in_t sheet_name, motor::property::p
                     return ;
                 }
             }
-            
-            // handle enum
-            {
-                auto * ptr = dynamic_cast<motor::property::any_enum_property_ptr_t>( p ) ;
-                if ( ptr != nullptr )
-                {
-                    switch ( ptr->get_hint() )
-                    {
-                    case motor::property::editor_hint::combo_box:
-                    {
-                        if ( ImGui::BeginCombo( label.c_str(), ptr->get_char_ptr(), 0 ) )
-                        {
-                            size_t sel = ptr->as_index() ;
-                            for ( size_t n = 0; n < ptr->get_strings().second; n++ )
-                            {
-                                const bool is_selected = ( sel == n );
-                                if ( ImGui::Selectable( ptr->get_strings().first[ n ], is_selected ) )
-                                    sel = n;
 
-                                // Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
-                                if ( is_selected )
-                                    ImGui::SetItemDefaultFocus();
-                            }
-                            ImGui::EndCombo() ;
-                            ptr->set_by_index( sel ) ;
-                            ret = true ;
+            // handle enum
+            if( auto * const ptr = dynamic_cast< motor::property::any_enum_property_ptr_t >( p ) )
+            {
+                if( ptr->get_hint() != motor::property::editor_hint::combo_box ) return;
+
+                auto const [ names, count ] = ptr->get_strings();
+                if( names == nullptr || count == 0 ) return;
+
+                size_t const selected = ptr->as_index();
+                char_cptrc_t preview = selected < count ? names[ selected ] : nullptr;
+                if( ImGui::BeginCombo( label.c_str(), preview ) )
+                {
+                    for( size_t n = 0; n < count; ++n )
+                    {
+                        if( names[ n ] == nullptr ) continue;
+
+                        bool_t const is_selected = selected == n;
+                        if( ImGui::Selectable( names[ n ], is_selected ) && !is_selected )
+                        {
+                            ptr->set_by_index( n );
+                            ret = true;
                         }
+                        if( is_selected ) ImGui::SetItemDefaultFocus();
                     }
-                    break ;
-                    default: break ;
-                    }
-                    return ;
+                    ImGui::EndCombo();
                 }
             }
         } ) ;

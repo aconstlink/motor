@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../typedefs.h"
+#include "postprocess_pass.hpp"
 #include "postprocess_status.hpp"
 
 #include <motor/graphics/object/framebuffer_object.h>
@@ -439,19 +440,11 @@ class ssao_stage
         fe->release< motor::graphics::msl_object_t >( _composite );
     }
 
-    void_t render( frontend_t fe, framebuffer_ptr_t output ) noexcept
+    void_t render( frontend_t const fe, framebuffer_ptr_t const output,
+        motor::graphics::state_object_mtr_t const state = nullptr ) noexcept
     {
-        auto const draw = [ fe ]( shader_ptr_t shader, framebuffer_ptr_t target, size_t varset )
-        {
-            fe->use( target );
-            motor::graphics::gen4::backend::render_detail det;
-            det.varset = varset;
-            fe->render( shader, det );
-            fe->unuse( motor::graphics::gen4::backend::unuse_type::framebuffer );
-        };
-
         _brg->pull_data();
-        draw( _msl, _mask, 0 );
+        detail::render_postprocess_pass( fe, _mask, state, _msl );
 
         int_t const radius = std::clamp( this_t::input< int_t >( "blur_radius" ), 0, 8 );
         if( radius > 0 )
@@ -470,7 +463,7 @@ class ssao_stage
                 vs->data_variable< float_t >( "normal_power" )->set( power );
                 vs->texture_variable( "tx_normal" )
                     ->set( this_t::input< motor::graphics::texture_variable_data >( "tx_normal" ) );
-                draw( _blur, i == 0 ? _scratch : _mask, i );
+                detail::render_postprocess_pass( fe, i == 0 ? _scratch : _mask, state, _blur, i );
             }
         }
 
@@ -478,7 +471,7 @@ class ssao_stage
         vs->data_variable< int_t >( "ao_only" )->set( this_t::input< int_t >( "ao_only" ) );
         vs->texture_variable( "tx_color" )
             ->set( this_t::input< motor::graphics::texture_variable_data >( "tx_color" ) );
-        draw( _composite, output, 0 );
+        detail::render_postprocess_pass( fe, output, state, _composite );
     }
 
     motor::gfx::postprocess_status_t check_status( frontend_t fe ) const noexcept
