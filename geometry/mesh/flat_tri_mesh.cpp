@@ -161,19 +161,26 @@ motor::math::vec3f_t flat_tri_mesh::get_vertex_position_3d( size_t const i ) con
 }
 
 //*******************************************************************
-motor::math::vec3f_t flat_tri_mesh::get_vertex_normal_3d( size_t const i ) const noexcept 
+motor::math::vec3f_t flat_tri_mesh::get_vertex_normal_3d( size_t const i ) const noexcept
 {
-    size_t const index = i * 3 ;
-    
-    if( i+2 >= normals.size() ) return motor::math::vec3f_t( 0.0f ) ;
-    return motor::math::vec3f_t( normals[ index + 0 ], normals[ index + 1 ], normals[ index + 2 ] ) ;
+    if( i >= normals.size() / 3 )
+    {
+        return motor::math::vec3f_t( 0.0f );
+    }
+
+    size_t const index = i * 3;
+    return motor::math::vec3f_t( normals[ index ], normals[ index + 1 ], normals[ index + 2 ] );
 }
 
 //*******************************************************************
-motor::math::vec2f_t flat_tri_mesh::get_vertex_texcoord( size_t const l, size_t const i ) const noexcept 
+motor::math::vec2f_t flat_tri_mesh::get_vertex_texcoord(
+    size_t const l, size_t const i ) const noexcept
 {
-    size_t const index = i * 2 ;
+    if( l >= texcoords.size() || i >= texcoords[ l ].size() / 2 )
+    {
+        return motor::math::vec2f_t();
+    }
 
-    if( l >= texcoords.size() || index+2 >= texcoords[ l ].size() ) return motor::math::vec2f_t() ;
-    return motor::math::vec2f_t( texcoords[ l ][ index + 0 ], texcoords[ l ][ index + 1 ] ) ;
+    size_t const index = i * 2;
+    return motor::math::vec2f_t( texcoords[ l ][ index ], texcoords[ l ][ index + 1 ] );
 }
