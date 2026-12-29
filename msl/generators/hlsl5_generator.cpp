@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "hlsl5_generator.h"
+#include "shader_writer.hpp"
 
 #include <motor/log/global.h>
 #include <motor/std/sstream>
 #include <array>
-#include <regex>
 
 using namespace motor::msl::hlsl;
 
@@ -1644,23 +1644,10 @@ motor::string_t hlsl5_generator::map_variable_type( motor::msl::type_cref_t type
 
 motor::string_t hlsl5_generator::replace_types( motor::string_t code ) noexcept
 {
-    size_t p0 = 0;
-    size_t p1 = code.find_first_of( ' ' );
-    while( p1 != std::string::npos )
-    {
-        auto const dist = p1 - p0;
-
-        auto token = code.substr( p0, dist );
-        motor::msl::type_t const t = motor::msl::to_type( token );
-        if( t.base != motor::msl::type_base::unknown )
-        {
-            code.replace( p0, dist, this_t::map_variable_type( t ) );
-        }
-        p0 = p1 + 1;
-        p1 = code.find_first_of( ' ', p0 );
-    }
-
-    return code;
+    motor::core::document source;
+    source.println( code );
+    motor::msl::detail::shader_writer writer( &this_t::map_variable_type );
+    return writer.write( source.get_line( 0 ), true );
 }
 
 motor::string_t hlsl5_generator::map_variable_binding( motor::msl::shader_type const st,
@@ -1908,6 +1895,9 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
     motor::msl::generated_code_t::code code;
 
     motor::stringstream_t text;
+    motor::msl::detail::shader_writer writer( &this_t::map_variable_type );
+    writer.dependencies( genable, s, []( motor::string_in_t value )
+    { return this_file_hlsl5::replace_buildin_symbols( motor::string_t( value ) ); } );
 
     motor::msl::shader_type_array_t shader_types;
 
@@ -1971,9 +1961,10 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
             // make body
             {
                 text << "{" << std::endl;
-                for( auto const & l : f.fragments )
+                auto const source = motor::msl::detail::make_document( f.fragments );
+                for( size_t i = 0; i < source.get_num_lines(); ++i )
                 {
-                    text << this_t::replace_types( l ) << std::endl;
+                    text << writer.write( source.get_line( i ) ) << std::endl;
                 }
                 text << "}" << std::endl;
             }
@@ -2197,6 +2188,24 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
             }
         }
 
+        if( sht_cur == motor::msl::shader_type::geometry_shader )
+        {
+            writer.set_input_length( motor::to_string( num_in_verts ) );
+        }
+
+        // Keep the existing HLSL spacing and per-line local name substitution.
+        writer.first_local_per_line();
+        for( auto const & v : var_mappings )
+        {
+            if( v.st != sht_cur ) continue;
+            if( v.fq == motor::msl::flow_qualifier::in )
+                writer.map_field( v.fq, v.old_name, " __input__", "." + v.new_name );
+            else if( v.fq == motor::msl::flow_qualifier::out )
+                writer.map_field( v.fq, v.old_name, " __output__", "." + v.new_name );
+            else if( v.fq == motor::msl::flow_qualifier::local )
+                writer.map_local( v.old_name, " " + v.new_name );
+        }
+
         motor::string_t locals;
 
         // locals
@@ -2210,19 +2219,27 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
                 motor::string_t const binding_ =
                     this_t::map_variable_binding( s.type, v.fq, v.binding );
 
-                // the new name will be replaced further down the road
+                auto const index =
+                    motor::msl::find_by( var_mappings, v.name, v.binding, v.fq, sht_cur );
+                if( index < var_mappings.size() ) name = " " + var_mappings[ index ].new_name;
                 locals += ", " + type_ + " " + name + " : " + binding_;
             }
         }
 
         for( auto const & c : s.codes )
         {
+            auto const source = motor::msl::detail::make_document( c.lines,
+                [ correct_raster_depth ]( motor::string_in_t line )
+            {
+                return this_file_hlsl5::replace_buildin_symbols(
+                    motor::string_t( line ), correct_raster_depth );
+            } );
             size_t curlies = 0;
             bool_t in_main = false;
-            for( auto iter = c.lines.begin(); iter != c.lines.end(); ++iter )
+            for( size_t i = 0; i < source.get_num_lines(); ++i )
             {
-                auto const line = this_file_hlsl5::replace_buildin_symbols(
-                    motor::string_t( *iter ), correct_raster_depth );
+                auto const statement = source.get_line( i );
+                auto const line = statement.get_line();
 
                 if( line.find( "void main" ) != std::string::npos )
                 {
@@ -2231,7 +2248,7 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
                         text << output_struct_name << " " << funk_name << " ( " << input_struct_name
                              << " __input__" << locals << " )" << std::endl;
                         text << "{" << std::endl;
-                        ++iter;
+                        ++i;
                         text << output_struct_name << " __output__ = (" << output_struct_name
                              << ")0 ; " << std::endl;
                     }
@@ -2245,7 +2262,7 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
                              << "inout " << output_stream_name << "<" << output_struct_name << ">"
                              << " prim_stream" << locals << " )" << std::endl;
                         text << "{" << std::endl;
-                        ++iter;
+                        ++i;
                         text << output_struct_name << " __output__ = (" << output_struct_name
                              << ")0 ; " << std::endl;
                     }
@@ -2254,7 +2271,7 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
                         text << output_struct_name << " PS( " << input_struct_name << " __input__ )"
                              << std::endl;
                         text << "{" << std::endl;
-                        ++iter;
+                        ++i;
                         text << output_struct_name << " __output__ = (" << output_struct_name
                              << ")0 ; " << std::endl;
                     }
@@ -2282,148 +2299,13 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
                         text << "return " << raster_output << " ;" << std::endl;
                         in_main = false;
                     }
-                    text << " " << line << std::endl;
+                    text << " " << writer.write( statement ) << std::endl;
                 }
             }
         }
     }
 
-    auto shd = std::move( text ).str();
-
-    if( s.type == motor::msl::shader_type::geometry_shader )
-    {
-        size_t num_in_verts = 0;
-        for( auto const & pd : s.primitive_decls )
-        {
-            if( pd.fq == motor::msl::flow_qualifier::in )
-            {
-                switch( pd.pdt )
-                {
-                case motor::msl::primitive_decl_type::points:
-                    num_in_verts = 1;
-                    break;
-                case motor::msl::primitive_decl_type::lines:
-                    num_in_verts = 2;
-                    break;
-                case motor::msl::primitive_decl_type::triangles:
-                    num_in_verts = 3;
-                    break;
-                default:
-                    break;
-                }
-            }
-        }
-        std::regex rex( "in.length *\\( *\\) *" );
-        shd = std::regex_replace( shd, rex, motor::to_string( num_in_verts ) );
-    }
-
-    // variable dependencies
-    {
-        for( auto const & v : genable.vars )
-        {
-            auto const find_what = v.sym_long.expand() + " ";
-            size_t p0 = shd.find( find_what );
-
-            while( p0 != std::string::npos )
-            {
-                size_t const p1 = shd.find_first_of( " ", p0 );
-                shd = shd.substr( 0, p0 ) +
-                      this_file_hlsl5::replace_buildin_symbols( motor::string_t( v.value ) ) +
-                      shd.substr( p1 );
-                p0 = shd.find( find_what, p1 );
-            }
-        }
-    }
-
-    // fragment dependencies
-    {
-        for( auto const & f : genable.frags )
-        {
-            for( auto const & d : f.deps )
-            {
-                size_t p0 = shd.find( d.expand() );
-
-                while( p0 != std::string::npos )
-                {
-                    size_t const p1 = shd.find_first_of( " ", p0 );
-                    shd = shd.substr( 0, p0 ) + d.expand( "_" ) + shd.substr( p1 );
-                    p0 = shd.find( d.expand(), p1 );
-                }
-            }
-        }
-    }
-
-    // shader dependencies
-    {
-        for( auto const & d : s.deps )
-        {
-            size_t p0 = shd.find( d.expand() );
-
-            while( p0 != std::string::npos )
-            {
-                size_t const p1 = shd.find_first_of( " ", p0 );
-                shd = shd.substr( 0, p0 ) + d.expand( "_" ) + shd.substr( p1 );
-                p0 = shd.find( d.expand(), p1 );
-            }
-        }
-    }
-
-    // replace in code in/out/globals
-    {
-        size_t const off = shd.find( "// The shader" );
-
-        // sub-optimal, but since the usage of regexp, the sub string
-        // need to be processed so not the whole file is processed.
-        motor::string_t sub = shd.substr( off );
-
-        for( auto const & v : var_mappings )
-        {
-            if( v.st != s.type ) continue;
-            if( v.fq == motor::msl::flow_qualifier::local ) continue;
-
-            motor::string_t flow;
-            motor::string_t struct_name;
-
-            if( v.fq == motor::msl::flow_qualifier::in )
-            {
-                flow = "in";
-                struct_name = "__input__";
-            }
-            else if( v.fq == motor::msl::flow_qualifier::out )
-            {
-                flow = "out";
-                struct_name = "__output__";
-            }
-
-            std::regex rex( flow + " *(\\[ *[0-9]*[a-z]* *\\])? *\\." + v.old_name );
-            sub = std::regex_replace( sub, rex, " " + struct_name + "$1." + v.new_name );
-        }
-
-        for( auto const & v : var_mappings )
-        {
-            if( v.st != s.type ) continue;
-            if( v.fq != motor::msl::flow_qualifier::local ) continue;
-
-            std::regex rex( v.old_name + "(.*)" );
-            sub = std::regex_replace( sub, rex, " " + v.new_name + "$1" );
-        }
-
-        shd = shd.substr( 0, off ) + sub;
-    }
-
-    {
-        shd = std::regex_replace(
-            shd, std::regex( " __float__ \\( ([0-9]+) \\, ([0-9]+) \\) " ), " $1.$2 " );
-        shd = std::regex_replace( shd, std::regex( " __uint__ \\( ([0-9]+) \\) " ), " $1u " );
-        shd = std::regex_replace( shd, std::regex( " __int__ \\( ([0-9]+) \\) " ), " $1 " );
-    }
-
-    {
-        shd = this_t::replace_types( std::move( shd ) );
-    }
-
-    code.shader = std::move( shd );
+    code.shader = std::move( text ).str();
     code.api = type;
-
     return code;
 }

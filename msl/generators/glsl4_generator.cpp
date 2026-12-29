@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "glsl4_generator.h"
+#include "shader_writer.hpp"
 
 #include <motor/log/global.h>
 
 #include <motor/std/sstream>
-#include <regex>
 
 using namespace motor::msl::glsl;
 
@@ -1641,23 +1641,11 @@ motor::string_t glsl4_generator::to_texture_type( motor::msl::type_cref_t t ) no
 motor::string_t glsl4_generator::replace_types(
     motor::msl::api_type const apit, motor::string_t code ) noexcept
 {
-    size_t p0 = 0;
-    size_t p1 = code.find_first_of( ' ' );
-    while( p1 != std::string::npos )
-    {
-        auto const dist = p1 - p0;
-
-        auto token = code.substr( p0, dist );
-        motor::msl::type_t const t = motor::msl::to_type( token );
-        if( t.base != motor::msl::type_base::unknown )
-        {
-            code.replace( p0, dist, this_file::map_variable_type_to_string( apit, t ) );
-        }
-        p0 = p1 + 1;
-        p1 = code.find_first_of( ' ', p0 );
-    }
-
-    return code;
+    motor::core::document source;
+    source.println( code );
+    motor::msl::detail::shader_writer writer( [ apit ]( motor::msl::type_cref_t t )
+    { return this_file::map_variable_type_to_string( apit, t ); } );
+    return writer.write( source.get_line( 0 ), true );
 }
 
 //******************************************************************************************************************************************
@@ -1886,6 +1874,10 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
     motor::msl::generated_code_t::code code;
 
     motor::stringstream_t text;
+    motor::msl::detail::shader_writer writer( [ type ]( motor::msl::type_cref_t t )
+    { return this_file::map_variable_type_to_string( type, t ); } );
+    writer.dependencies(
+        genable, shd_, []( motor::string_in_t value ) -> motor::string_in_t { return value; } );
 
     motor::msl::shader_type_array_t shader_types;
 
@@ -2003,9 +1995,10 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
             // make body
             {
                 text << "{" << std::endl;
-                for( auto const & line : f.fragments )
+                auto const source = motor::msl::detail::make_document( f.fragments );
+                for( size_t i = 0; i < source.get_num_lines(); ++i )
                 {
-                    text << this_t::replace_types( type, line ) << std::endl;
+                    text << writer.write( source.get_line( i ) ) << std::endl;
                 }
                 text << "}" << std::endl;
             }
@@ -2198,200 +2191,72 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         }
     }
 
-    // 5. insert main/shader from config
+    if( sht_cur == motor::msl::shader_type::geometry_shader )
     {
-        text << "// The shader // " << std::endl;
-        for( auto const & c : shd_.codes )
+        writer.set_input_length( "gl_in.length()" );
+    }
+
+    auto const swizzle = []( motor::msl::type_struct const shape ) -> motor::string_t
+    {
+        switch( shape )
         {
-            for( auto const & line : c.lines )
-            {
-                auto source = this_file_glsl4::replace_buildin_symbols( motor::string_t( line ) );
-                text << this_t::replace_types( type, std::move( source ) ) << std::endl;
-            }
+        case motor::msl::type_struct::vec1:
+            return ".x";
+        case motor::msl::type_struct::vec2:
+            return ".xy";
+        case motor::msl::type_struct::vec3:
+            return ".xyz";
+        default:
+            return {};
+        }
+    };
+
+    for( auto const & v : var_mappings )
+    {
+        if( v.st != sht_cur ) continue;
+        bool_t const position = v.binding == motor::msl::binding::position;
+        if( v.fq == motor::msl::flow_qualifier::in )
+        {
+            if( sht_cur == motor::msl::shader_type::vertex_shader )
+                writer.map_field( v.fq, v.old_name, "", v.new_name );
+            else if( !position )
+                writer.map_field( v.fq, v.old_name, "stage_in", "." + v.new_name );
+            else if( sht_cur == motor::msl::shader_type::pixel_shader )
+                writer.map_field(
+                    v.fq, v.old_name, "", "(gl_FragCoord" + swizzle( v.t.struc ) + ")" );
+            else
+                writer.map_field(
+                    v.fq, v.old_name, "(gl_in", ".gl_Position" + swizzle( v.t.struc ) + ")" );
+        }
+        else if( v.fq == motor::msl::flow_qualifier::out )
+        {
+            if( position && !using_transform_feedback )
+                writer.map_field(
+                    v.fq, v.old_name, "", "(gl_Position" + swizzle( v.t.struc ) + ")" );
+            else if( sht_cur == motor::msl::shader_type::pixel_shader )
+                writer.map_field( v.fq, v.old_name, "", v.new_name );
+            else
+                writer.map_field( v.fq, v.old_name, "stage_out", "." + v.new_name );
+        }
+        else if( v.old_name != v.new_name )
+        {
+            writer.map_local( v.old_name, v.new_name );
         }
     }
 
-    // 6. post over the code and replace all dependencies and in/out
+    text << "// The shader // " << std::endl;
+    for( auto const & c : shd_.codes )
     {
-        auto shd = std::move( text ).str();
-
-        // variable dependencies
+        auto const source =
+            motor::msl::detail::make_document( c.lines, []( motor::string_in_t line )
+        { return this_file_glsl4::replace_buildin_symbols( motor::string_t( line ) ); } );
+        for( size_t i = 0; i < source.get_num_lines(); ++i )
         {
-            for( auto const & v : genable.vars )
-            {
-                auto const find_what = v.sym_long.expand() + " ";
-                size_t p0 = shd.find( find_what );
-
-                while( p0 != std::string::npos )
-                {
-                    size_t const p1 = shd.find_first_of( " ", p0 );
-                    shd = shd.substr( 0, p0 ) + v.value + shd.substr( p1 );
-                    p0 = shd.find( find_what, p1 );
-                }
-            }
+            text << writer.write( source.get_line( i ) ) << std::endl;
         }
-
-        // fragment dependencies
-        {
-            for( auto const & f : genable.frags )
-            {
-                for( auto const & d : f.deps )
-                {
-                    size_t p0 = shd.find( d.expand() );
-
-                    while( p0 != std::string::npos )
-                    {
-                        size_t const p1 = shd.find_first_of( " ", p0 );
-                        shd = shd.substr( 0, p0 ) + d.expand( "_" ) + shd.substr( p1 );
-                        p0 = shd.find( d.expand(), p1 );
-                    }
-                }
-            }
-        }
-
-        // shader dependencies
-        {
-            for( auto const & d : shd_.deps )
-            {
-                size_t p0 = shd.find( d.expand() );
-
-                while( p0 != std::string::npos )
-                {
-                    size_t const p1 = shd.find_first_of( " ", p0 );
-                    shd = shd.substr( 0, p0 ) + d.expand( "_" ) + shd.substr( p1 );
-                    p0 = shd.find( d.expand(), p1 );
-                }
-            }
-        }
-
-        // replace all "in" positions by gl_Position
-        if( sht_cur != motor::msl::shader_type::vertex_shader )
-        {
-            for( auto const & v : shd_.variables )
-            {
-                if( v.binding != motor::msl::binding::position ) continue;
-                if( v.fq != motor::msl::flow_qualifier::in ) continue;
-
-                motor::string_t swizzle;
-                switch( v.type.struc )
-                {
-                case motor::msl::type_struct::vec1:
-                    swizzle = ".x";
-                    break;
-                case motor::msl::type_struct::vec2:
-                    swizzle = ".xy";
-                    break;
-                case motor::msl::type_struct::vec3:
-                    swizzle = ".xyz";
-                    break;
-                default:
-                    break;
-                }
-
-                if( sht_cur != motor::msl::shader_type::pixel_shader )
-                {
-                    std::regex rex( "in *(\\[ *[0-9]*[a-z]* *\\])? *\\." + v.name );
-                    shd = std::regex_replace( shd, rex, "(gl_in$1.gl_Position" + swizzle + ")" );
-                }
-                else
-                {
-                    std::regex rex( "in *(\\[ *[0-9]*[a-z]* *\\])? *\\." + v.name );
-                    shd = std::regex_replace( shd, rex, "(gl_FragCoord" + swizzle + ")" );
-                }
-
-                break;
-            }
-        }
-
-        // replace all "out" positions by gl_Position
-        if( !using_transform_feedback )
-        {
-            for( auto const & v : shd_.variables )
-            {
-                if( v.binding != motor::msl::binding::position ) continue;
-                if( v.fq != motor::msl::flow_qualifier::out ) continue;
-
-                motor::string_t swizzle;
-                switch( v.type.struc )
-                {
-                case motor::msl::type_struct::vec1:
-                    swizzle = ".x";
-                    break;
-                case motor::msl::type_struct::vec2:
-                    swizzle = ".xy";
-                    break;
-                case motor::msl::type_struct::vec3:
-                    swizzle = ".xyz";
-                    break;
-                default:
-                    break;
-                }
-
-                std::regex rex( "out." + v.name );
-                shd = std::regex_replace( shd, rex, "(gl_Position" + swizzle + ")" );
-
-                break;
-            }
-        }
-
-        // replace in code in/out/globals
-        {
-            // size_t const off = shd.find( "// The shader" ) ;
-
-            for( auto const & v : var_mappings )
-            {
-                if( v.st != shd_.type ) continue;
-
-                if( v.fq == motor::msl::flow_qualifier::in )
-                {
-                    motor::string_t const iblock_name =
-                        sht_cur != motor::msl::shader_type::vertex_shader ? "stage_in$1." : "";
-
-                    std::regex rex( "in *(\\[ *[0-9]*[a-z]* *\\])? *\\." + v.old_name );
-                    shd = std::regex_replace( shd, rex, iblock_name + v.new_name );
-                }
-                else if( v.fq == motor::msl::flow_qualifier::out )
-                {
-                    motor::string_t const iblock_name =
-                        sht_cur != motor::msl::shader_type::pixel_shader ? "stage_out." : "";
-
-                    std::regex rex( "out\\." + v.old_name );
-                    shd = std::regex_replace( shd, rex, iblock_name + v.new_name );
-                }
-                else if( v.old_name != v.new_name )
-                {
-                    std::regex rex( v.old_name );
-                    shd = std::regex_replace( shd, rex, v.new_name );
-                }
-            }
-        }
-
-        if( sht_cur == motor::msl::shader_type::geometry_shader )
-        {
-            std::regex rex( "in.length *\\( *\\) *" );
-            shd = std::regex_replace( shd, rex, "gl_in.length()" );
-        }
-
-        // replace numbers
-        {
-            shd = std::regex_replace(
-                shd, std::regex( " __float__ \\( ([0-9]+) \\, ([0-9]+) \\) " ), " $1.$2 " );
-            shd = std::regex_replace( shd, std::regex( " __uint__ \\( ([0-9]+) \\) " ), " $1u " );
-            shd = std::regex_replace( shd, std::regex( " __int__ \\( ([0-9]+) \\) " ), " $1 " );
-        }
-
-#if 0
-        {
-            shd = this_file_glsl4::replace_buildin_symbols( std::move( shd ) ) ;
-        }
-#endif
-
-        code.shader = std::move( shd );
     }
 
+    code.shader = std::move( text ).str();
     code.api = type;
-
-    // motor::log::global_t::status(code.shader) ;
-    // ret.emplace_back( std::move( code ) ) ;
     return code;
 }

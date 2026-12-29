@@ -24,6 +24,7 @@ set( sources
     "generators/generator.h"
     "generators/generator.cpp"
     "generators/generator_structs.hpp"
+    "generators/shader_writer.hpp"
     "generators/essl3_generator.h"
     "generators/essl3_generator.cpp"
     "generators/glsl4_generator.h"
