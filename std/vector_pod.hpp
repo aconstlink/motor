@@ -115,7 +115,7 @@ namespace motor{ namespace mstd {
             size_t const src = i ;
             size_t const dst = i + 1 ;
 
-            std::memcpy( _ptr + src, _ptr + dst, sizeof( T ) * (_size - dst) ) ;
+            std::memmove( _ptr + src, _ptr + dst, sizeof( T ) * ( _size - dst ) );
 
             _size -= 1 ;
         }

@@ -105,36 +105,32 @@ void_t inode::disconnect( void_t ) noexcept
 }
 
 //*****************************************************
-void_t inode::disconnect( this_ptr_t other ) noexcept
+void_t inode::disconnect( this_ptr_t const other ) noexcept
 {
-    // handle incoming
-    // need to remove this from their outgoing
+    // Keep the removed reference until both the task and wire edges are gone.
+    auto const detach = [ other ]( nodes_t & nodes, motor::concurrent::mrsw_t & mtx )
     {
-        motor::concurrent::mrsw_t::writer_lock_t lk( _mtx_in );
+        motor::concurrent::mrsw_t::writer_lock_t lk( mtx );
+        auto const iter = std::find( nodes.begin(), nodes.end(), other );
+        if( iter == nodes.end() ) return false;
 
-        auto iter = std::find( _incoming.begin(), _incoming.end(), other );
-        if( iter != _incoming.end() )
-        {
-            _incoming.erase( iter );
-            other->remove_outgoing( this );
-            auto const res = other->_task->disconnect_outgoing( _task ) ;
-            assert( res && "must be outgoing task" ) ;
-            return;
-        }
+        nodes.erase( iter );
+        return true;
+    };
+
+    if( detach( _incoming, _mtx_in ) )
+    {
+        auto const removed = _task->disconnect_incoming( other->_task );
+        assert( removed && "Missing incoming task dependency" );
+        other->remove_outgoing( this );
+        motor::memory::release_ptr( other );
     }
-
-    // handle outgoing
-    // need to remove this from their incoming
+    else if( detach( _outgoing, _mtx_out ) )
     {
-        auto iter = std::find( _outgoing.begin(), _outgoing.end(), other );
-        if( iter != _outgoing.end() )
-        {
-            _outgoing.erase( iter );
-            other->remove_incoming( this );
-            auto const res = other->_task->disconnect_incoming( _task ) ;
-            assert( res && "must be incoming task" ) ;
-            return;
-        }
+        auto const removed = _task->disconnect_outgoing( other->_task );
+        assert( removed && "Missing outgoing task dependency" );
+        other->remove_incoming( this );
+        motor::memory::release_ptr( other );
     }
 }
 
@@ -180,7 +176,7 @@ void_t inode::remove_incoming( this_ptr_t other ) noexcept
 //*****************************************************
 bool_t inode::add_outgoing( this_ptr_t other ) noexcept
 {
-    motor::concurrent::mrsw_t::writer_lock_t lk( _mtx_in );
+    motor::concurrent::mrsw_t::writer_lock_t lk( _mtx_out );
     auto iter = std::find( _outgoing.begin(), _outgoing.end(), other );
     if( iter != _outgoing.end() ) return false;
 

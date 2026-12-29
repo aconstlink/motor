@@ -142,104 +142,76 @@ class task
         _is_executing = b;
     }
 
-    bool_t add_incoming( this_mtr_t ptr ) noexcept
+    bool_t add_incoming( this_mtr_t const ptr ) noexcept
     {
-#if 1
         if( _ins.contains( ptr ) ) return false;
-#else
-        auto iter = std::find( _ins.begin(), _ins.end(), ptr );
-        if( iter != _ins.end() ) return false;
-#endif
 
         this_t::inc_incoming();
         _ins.push_back( motor::memory::copy_ptr( ptr ) );
         return true;
     }
 
-    void_t disconnect_incoming__( this_ptr_t ptr ) noexcept
+    // Only rewire an idle graph. Each endpoint owns one reference to the other.
+    static void_t unlink( this_ptr_t const source, size_t const out_index, this_ptr_t const target,
+        size_t const in_index ) noexcept
     {
-#if 1
-        _ins.erase( ptr );
-#else
-        auto iter = std::find( _ins.begin(), _ins.end(), ptr );
-        if( iter == _ins.end() ) return;
-        _ins.erase( iter );
-#endif
+        assert( out_index < source->_outs.size() && source->_outs[ out_index ] == target );
+        assert( in_index < target->_ins.size() && target->_ins[ in_index ] == source );
 
-        motor::memory::release_ptr( ptr );
-        this_t::dec_incoming();
+        source->_outs.erase_by_index( out_index );
+        target->_ins.erase_by_index( in_index );
+        target->dec_incoming();
+
+        motor::memory::release_ptr( source );
+        motor::memory::release_ptr( target );
     }
 
-    void_t disconnect_outgoing__( this_ptr_t ptr ) noexcept
-    {
-#if 1
-        _outs.erase( ptr );
-#else
-        auto iter = std::find( _outs.begin(), _outs.end(), ptr );
-        if( iter == _outs.end() ) return;
-        _outs.erase( iter );
-#endif
-        motor::memory::release_ptr( ptr );
-    }
-
-  public: // this is what the user should use only
+  public:
 
     this_mtr_safe_t then( this_mtr_safe_t other ) noexcept
     {
-        other->add_incoming( this );
-        _outs.push_back( other );
+        if( other->add_incoming( this ) )
+        {
+            _outs.push_back( other );
+        }
+        else
+        {
+            // The existing edge already retains the target.
+            motor::memory::release_ptr( other.mtr() );
+        }
         return other;
     }
 
-    // disconnect incoming and outgoing tasks
     void_t disconnect( void_t ) noexcept
     {
-        // disconnect from all incomings
-        for( size_t i = 0; i < _ins.size(); ++i )
+        while( _ins.size() != 0 )
         {
-            // disconnect this from ptr
-            _ins[ i ]->disconnect_outgoing__( this );
-            motor::memory::release_ptr( _ins[ i ] );
+            auto * const source = _ins.back();
+            this_t::unlink( source, source->_outs.find( this ), this, _ins.size() - 1 );
         }
-        _ins.clear();
 
-        // disconnect from all outgoings
-        for( size_t i = 0; i < _outs.size(); ++i )
+        while( _outs.size() != 0 )
         {
-            // disconnect this from ptr
-            _outs[ i ]->disconnect_incoming__( this );
-            motor::memory::release_ptr( _outs[ i ] );
+            auto * const target = _outs.back();
+            this_t::unlink( this, _outs.size() - 1, target, target->_ins.find( this ) );
         }
-        _outs.clear();
     }
 
-    // disconnect incoming task
-    // @side will disconnect outgoing this from ptr
-    bool_t disconnect_incoming( this_ptr_t ptr ) noexcept
+    bool_t disconnect_incoming( this_ptr_t const source ) noexcept
     {
-        size_t i = size_t( -1 );
-        while( ++i < _ins.size() && _ins[ i ] != ptr );
+        size_t const index = _ins.find( source );
+        if( index == _ins.size() ) return false;
 
-        if( i == _ins.size() ) return false;
-
-        ptr->disconnect_outgoing__( this );
-        _ins.erase( ptr );
-
+        this_t::unlink( source, source->_outs.find( this ), this, index );
         return true;
     }
 
-    // disconnect outgoing task
-    // @side will disconnect incoming this from ptr
-    bool_t disconnect_outgoing( this_ptr_t ptr ) noexcept 
+    bool_t disconnect_outgoing( this_ptr_t const target ) noexcept
     {
-        size_t i = size_t( -1 );
-        while( ++i < _outs.size() && _outs[ i ] != ptr );
+        size_t const index = _outs.find( target );
+        if( index == _outs.size() ) return false;
 
-        if( i == _outs.size() ) return false;
-
-        ptr->disconnect_outgoing__( this );
-        _outs.erase( ptr );
-
+        this_t::unlink( this, index, target, target->_ins.find( this ) );
         return true;
     }
 
