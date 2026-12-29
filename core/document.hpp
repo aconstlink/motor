@@ -43,6 +43,7 @@ class document
     motor::vector< line > _lines;
     motor::vector< token > _tokens;
     size_t _indent = 0;
+    size_t _source_lines = 0;
 
   public:
 
@@ -109,13 +110,84 @@ class document
 
     document( void_t ) noexcept = default;
 
-    document( motor::string_in_t text ) noexcept : _text( text )
+    // Index the original buffer. Line views exclude LF and CRLF, and a final
+    // line terminator does not create an additional empty line.
+    document( motor::string_t text ) noexcept : _text( std::move( text ) )
     {
-        normalize_lines();
+        size_t const size = _text.size();
+        if( size == 0 ) return;
+
+        auto const * const data = _text.data();
+        size_t const newlines = std::count( data, data + size, '\n' );
+        _lines.reserve( newlines + size_t( data[ size - 1 ] != '\n' ) );
+
+        size_t start = 0;
+        while( start < size )
+        {
+            size_t const end = size_t( std::find( data + start, data + size, '\n' ) - data );
+            bool_t const crlf = end < size && end > start && data[ end - 1 ] == '\r';
+            _lines.push_back( { start, end - start - size_t( crlf ), 0, 0, 0 } );
+            index_tokens< true >( _lines.back() );
+            start = end + 1;
+        }
+        _source_lines = _lines.size();
     }
 
     document( this_rref_t ) noexcept = default;
     this_ref_t operator=( this_rref_t ) noexcept = default;
+
+    // Input files skip blank lines. Compact whitespace in the owned buffer, keeping a
+    // separator between lines for readers that parse numbers from a token's data().
+    static this_t from_normalized_text( motor::string_t text ) noexcept
+    {
+        this_t doc;
+        size_t const size = text.size();
+        if( size == 0 ) return doc;
+
+        auto * const data = text.data();
+        size_t const newlines = std::count( data, data + size, '\n' );
+        doc._lines.reserve( newlines + size_t( data[ size - 1 ] != '\n' ) );
+
+        size_t read = 0;
+        size_t write = 0;
+        size_t token_count = 0;
+        while( read < size )
+        {
+            size_t const start = write;
+            size_t indent = 0;
+            bool_t space = false;
+            while( read < size && data[ read ] != '\n' )
+            {
+                char_t const c = data[ read++ ];
+                if( c == ' ' || c == '\t' || c == '\r' )
+                {
+                    if( write == start && c == '\t' ) ++indent;
+                    space = true;
+                    continue;
+                }
+
+                if( write == start || space )
+                {
+                    if( write != start ) data[ write++ ] = ' ';
+                    ++token_count;
+                    space = false;
+                }
+                data[ write++ ] = c;
+            }
+
+            bool_t const has_newline = read < size;
+            if( has_newline ) ++read;
+            if( write == start ) continue;
+            doc._lines.push_back( { start, write - start, indent, 0, 0 } );
+            if( has_newline ) data[ write++ ] = '\n';
+        }
+        text.resize( write );
+        doc._text = std::move( text );
+
+        doc._tokens.reserve( token_count );
+        for( auto & l : doc._lines ) doc.index_tokens( l );
+        return doc;
+    }
 
     // Absolute capacities. Appends beyond them use the containers' geometric growth.
     this_ref_t reserve( size_t const bytes, size_t const lines, size_t const tokens ) noexcept
@@ -202,9 +274,17 @@ class document
 
     motor::string_t to_string( void_t ) const noexcept
     {
+        // Keep the original text verbatim, then format any appended lines.
+        if( _source_lines >= _lines.size() ) return _text;
+
         motor::string_t result;
         result.reserve( _text.size() + _lines.size() );
-        for( size_t i = 0; i < _lines.size(); ++i )
+        if( _source_lines != 0 )
+        {
+            result.append( _text.data(), _lines[ _source_lines ].start );
+            if( !result.empty() && result.back() != '\n' ) result += '\n';
+        }
+        for( size_t i = _source_lines; i < _lines.size(); ++i )
         {
             auto const view = get_line( i );
             if( view.get_num_tokens() != 0 ) result.append( view.indent(), '\t' );
@@ -220,58 +300,13 @@ class document
 
   private:
 
-    // Input files skip blank lines. Compact whitespace in the owned buffer, keeping a
-    // separator between lines for readers that parse numbers from a token's data().
-    void_t normalize_lines( void_t ) noexcept
-    {
-        size_t const size = _text.size();
-        if( size == 0 ) return;
-
-        auto * const data = _text.data();
-        size_t const newlines = std::count( data, data + size, '\n' );
-        _lines.reserve( newlines + size_t( data[ size - 1 ] != '\n' ) );
-
-        size_t read = 0;
-        size_t write = 0;
-        size_t token_count = 0;
-        while( read < size )
-        {
-            size_t const start = write;
-            size_t indent = 0;
-            bool_t space = false;
-            while( read < size && data[ read ] != '\n' )
-            {
-                char_t const c = data[ read++ ];
-                if( c == ' ' || c == '\t' || c == '\r' )
-                {
-                    if( write == start && c == '\t' ) ++indent;
-                    space = true;
-                    continue;
-                }
-
-                if( write == start || space )
-                {
-                    if( write != start ) data[ write++ ] = ' ';
-                    ++token_count;
-                    space = false;
-                }
-                data[ write++ ] = c;
-            }
-
-            bool_t const has_newline = read < size;
-            if( has_newline ) ++read;
-            if( write == start ) continue;
-            _lines.push_back( { start, write - start, indent, 0, 0 } );
-            if( has_newline ) data[ write++ ] = '\n';
-        }
-        _text.resize( write );
-
-        _tokens.reserve( token_count );
-        for( auto & l : _lines ) index_tokens( l );
-    }
-
+    template < bool_t Source = false >
     void_t index_tokens( line & l ) noexcept
     {
+        auto const separator = []( char_t const c )
+        {
+            return c == ' ' || ( Source && ( c == '\t' || c == '\r' ) );
+        };
         auto const * const data = _text.data();
         size_t const end = l.start + l.length;
         l.first_token = _tokens.size();
@@ -279,9 +314,16 @@ class document
         size_t i = l.start;
         while( i < end )
         {
-            while( i < end && data[ i ] == ' ' ) ++i;
+            while( i < end && separator( data[ i ] ) )
+            {
+                if constexpr( Source )
+                {
+                    if( _tokens.size() == l.first_token && data[ i ] == '\t' ) ++l.indent;
+                }
+                ++i;
+            }
             size_t const start = i;
-            while( i < end && data[ i ] != ' ' ) ++i;
+            while( i < end && !separator( data[ i ] ) ) ++i;
             if( i > start ) _tokens.push_back( { start, i - start } );
         }
         l.num_token = _tokens.size() - l.first_token;

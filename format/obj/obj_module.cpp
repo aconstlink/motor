@@ -120,7 +120,7 @@ motor::format::future_item_t wav_obj_module::import_from( motor::io::location_cr
         motor::vector< std::pair< motor::io::location_t, 
             motor::io::database_t::cache_access_t > > mtl_caches ;
 
-        motor::core::document const doc( data_buffer ) ;
+        auto const doc = motor::core::document::from_normalized_text( std::move( data_buffer ) );
 
         motor::vector< motor::math::vec3f_t > positions ;
         motor::vector< motor::math::vec3f_t > normals ;

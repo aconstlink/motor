@@ -77,7 +77,7 @@ motor::format::mtl_file wav_obj_module::load_mtl_file( motor::io::location_in_t 
     motor::io::database_mtr_t db, motor::format::module_registry_mtr_safe_t mod_reg ) noexcept 
 {
     motor::format::mtl_file ret ;
-    core::document doc( std::move( the_file ) ) ;
+    auto const doc = core::document::from_normalized_text( std::move( the_file ) );
 
     struct image_info
     {
