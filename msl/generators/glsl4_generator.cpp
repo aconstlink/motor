@@ -14,6 +14,7 @@ namespace this_file_glsl4
 {
 //*******************************************************************************************************
 motor::string_t replace_buildin_symbols( motor::string_rref_t code,
+    motor::msl::api_type const api = motor::msl::api_type::gl4,
     motor::msl::post_parse::config_t::shader_cptr_t const es_stage = nullptr ) noexcept
 {
     if( code.find( ':' ) == motor::string_t::npos ) return std::move( code );
@@ -700,6 +701,20 @@ motor::string_t replace_buildin_symbols( motor::string_rref_t code,
         }
     } ;
     // clang-format on
+
+    // ES packs data buffers into ordinary 2D textures. Pass the index once,
+    // including expressions with side effects, to the native fetch helper.
+    if( api == motor::msl::api_type::es3 && code.find( ":fetch_data:" ) != motor::string_t::npos )
+    {
+        constexpr auto fetch_data =
+            []( motor::vector< motor::string_t > const & args ) -> motor::string_t
+        {
+            if( args.size() != 2 ) return "fetch_data ( INVALID_ARGS ) ";
+            return "_msl_fetch_data ( " + args[ 0 ] + " , int ( " + args[ 1 ] + " ) ) ";
+        };
+        static constexpr motor::msl::builtin_rule fetch[] = { { ":fetch_data:", fetch_data } };
+        code = motor::msl::perform_repl( std::move( code ), fetch );
+    }
 
     if( es_stage && ( code.find( ":texture_dims:" ) != motor::string_t::npos ||
                         code.find( "__int__" ) != motor::string_t::npos ) )
@@ -1550,6 +1565,9 @@ static mapping_t map_variable_type(
 {
     if( apit == motor::msl::api_type::gl4 || apit == motor::msl::api_type::es3 )
     {
+        if( apit == motor::msl::api_type::es3 && type == motor::msl::type_t::as_data_buffer() )
+            return mapping_t( type, "sampler2D" );
+
         static mapping_t const __mappings[] = { mapping_t( motor::msl::type_t(), "unknown" ),
             mapping_t( motor::msl::type_t::as_void(), "void" ),
             mapping_t( motor::msl::type_t::as_bool(), "bool" ),
@@ -1704,8 +1722,8 @@ motor::msl::generated_code_t::shaders_t motor::msl::detail::generate_glsl(
     }
 
     glsl::glsl4_generator_t generator;
-    return generate_stages( generator, api, input, variables, []( motor::string_rref_t line ) {
-        return this_file_glsl4::replace_buildin_symbols( std::move( line ) );
+    return generate_stages( generator, api, input, variables, [ api ]( motor::string_rref_t line ) {
+        return this_file_glsl4::replace_buildin_symbols( std::move( line ), api );
     }, this_file_glsl4::buildin_by_opcode );
 }
 
@@ -1757,9 +1775,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         case motor::msl::api_type::es3:
             text << ( es32 ? "#version 320 es\n" : "#version 300 es\n" );
             text << "precision highp float;\nprecision highp int;\n"
-                 << "precision highp sampler2D;\nprecision highp sampler2DArray;\n";
-            if( es32 ) text << "precision highp samplerBuffer;\n";
-            text << '\n';
+                 << "precision highp sampler2D;\nprecision highp sampler2DArray;\n\n";
             break;
         case motor::msl::api_type::gl4:
             text << "#version 400 core" << " // " << genable.config.name << std::endl << std::endl;
@@ -1807,6 +1823,28 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         }
 
         text << std::endl;
+    }
+
+    if( es )
+    {
+        auto const is_buffer = []( auto const & v )
+        {
+            return v.type == motor::msl::type_t::as_data_buffer();
+        };
+        auto const takes_buffer = [ & ]( auto const & fragment )
+        {
+            auto const & args = fragment.sig.args;
+            return std::any_of( args.begin(), args.end(), is_buffer );
+        };
+        if( std::any_of( shd_.variables.begin(), shd_.variables.end(), is_buffer ) ||
+            std::any_of( genable.frags.begin(), genable.frags.end(), takes_buffer ) )
+        {
+            text << "vec4 _msl_fetch_data ( sampler2D data, int index )\n"
+                    "{\n"
+                    "    int width = textureSize ( data, 0 ).x;\n"
+                    "    return texelFetch ( data, ivec2 ( index % width, index / width ), 0 );\n"
+                    "}\n\n";
+        }
     }
 
     motor::msl::detail::write_functions( text, genable, writer, false );
@@ -2058,7 +2096,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
             motor::msl::detail::make_document( c.lines, [ & ]( motor::string_in_t line )
         {
             return this_file_glsl4::replace_buildin_symbols(
-                motor::string_t( line ), es ? &shd_ : nullptr );
+                motor::string_t( line ), type, es ? &shd_ : nullptr );
         } );
         for( size_t i = 0; i < source.get_num_lines(); ++i )
         {

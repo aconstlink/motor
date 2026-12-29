@@ -160,9 +160,8 @@ void_t frontend::init( motor::string_cref_t name ) noexcept
 
         // shaders : es 3.0
         {
-            sc.insert( motor::graphics::shader_api_type::glsles_3_0, motor::graphics::shader_set_t().
-
-                set_vertex_shader( motor::graphics::shader_t( R"(
+            motor::graphics::shader_set_t ss;
+            ss.set_vertex_shader( motor::graphics::shader_t( R"(
                     #version 300 es
                     precision mediump float ;
                     layout( location = 0 ) in vec2 in_pos ;
@@ -170,7 +169,6 @@ void_t frontend::init( motor::string_cref_t name ) noexcept
                     layout( location = 2 ) in vec4 in_color ;
 
                     uniform mat4 u_proj ;
-                    uniform mat4 u_view ;
 
                     out vec2 var_uv ;
                     out vec4 var_color ;
@@ -179,10 +177,10 @@ void_t frontend::init( motor::string_cref_t name ) noexcept
                     {
                         var_uv = vec2( in_uv.x, 1.0 - in_uv.y ) ;
                         var_color = in_color ;
-                        gl_Position = u_proj * u_view * vec4( in_pos, 0.0, 1.0 ) ;
-                    } )" ) ).
+                        gl_Position = u_proj * vec4( in_pos, 0.0, 1.0 ) ;
+                    } )" ) );
 
-                set_pixel_shader( motor::graphics::shader_t( R"(
+            ss.set_pixel_shader( motor::graphics::shader_t( R"(
                     #version 300 es
                     precision mediump float ;
                     layout( location = 0 ) out vec4 out_color ;
@@ -195,8 +193,9 @@ void_t frontend::init( motor::string_cref_t name ) noexcept
                     void main()
                     {    
                         out_color = var_color * texture( u_tex, var_uv ) ;
-                    } )" ) ) 
-            ) ;
+                    } )" ) );
+
+            sc.insert( motor::graphics::shader_api_type::glsles_3_0, std::move( ss ) );
         }
 
         // shaders : hlsl 11

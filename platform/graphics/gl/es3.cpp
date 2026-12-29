@@ -78,6 +78,7 @@ struct es3_api
     decltype( &glGenTextures ) GenTextures = nullptr;
     decltype( &glBindTexture ) BindTexture = nullptr;
     decltype( &glTexImage2D ) TexImage2D = nullptr;
+    decltype( &glTexSubImage2D ) TexSubImage2D = nullptr;
     decltype( &glTexParameteri ) TexParameteri = nullptr;
     decltype( &glPixelStorei ) PixelStorei = nullptr;
     decltype( &glDeleteTextures ) DeleteTextures = nullptr;
@@ -160,6 +161,7 @@ struct es3_api
         MOTOR_ES3_LOAD( GenTextures )
         MOTOR_ES3_LOAD( BindTexture )
         MOTOR_ES3_LOAD( TexImage2D )
+        MOTOR_ES3_LOAD( TexSubImage2D )
         MOTOR_ES3_LOAD( TexParameteri )
         MOTOR_ES3_LOAD( PixelStorei )
         MOTOR_ES3_LOAD( DeleteTextures )
@@ -276,6 +278,12 @@ struct texture
     size_t owner = invalid_id;
 };
 
+struct array_texture : texture
+{
+    GLsizei width = 0;
+    GLsizei height = 0;
+};
+
 struct framebuffer
 {
     motor::string_t name;
@@ -290,6 +298,7 @@ struct uniform_value
     GLfloat data[ 16 ] = {};
     GLint integer = 0;
     size_t texture_id = invalid_id;
+    size_t array_id = invalid_id;
 };
 
 // The app thread can change variable sets once execute_prepare finishes.
@@ -322,6 +331,7 @@ struct es3_backend::pimpl : es3_api
     resources< geometry > geometries;
     resources< program > programs;
     resources< texture > textures;
+    resources< array_texture > arrays;
     resources< framebuffer > framebuffers;
     size_t target = invalid_id;
     resources< motor::vector< g::render_state_sets_t > > states;
@@ -361,6 +371,7 @@ struct es3_backend::pimpl : es3_api
         BindFramebuffer( GL_FRAMEBUFFER, 0 );
         for( auto const & entry : framebuffers ) destroy( entry.second );
         for( auto const & entry : textures ) destroy( entry.second );
+        for( auto const & entry : arrays ) destroy( entry.second );
     }
 
     template < typename T >
@@ -407,7 +418,8 @@ struct es3_backend::pimpl : es3_api
         auto const & vertices = obj->vertex_buffer();
         auto const & indices = obj->index_buffer();
         auto const stride = vertices.get_layout_sib();
-        if( vertices.data() == nullptr || vertices.get_num_elements() == 0 ||
+        // Dynamic geometry (e.g. ImGui) can be configured before its first update.
+        if( ( vertices.get_num_elements() && !vertices.data() ) ||
             vertices.get_num_elements() > INT_MAX || stride == 0 || stride > INT_MAX )
             return fail( "Invalid vertex buffer " + mesh.name );
 
@@ -731,6 +743,85 @@ struct es3_backend::pimpl : es3_api
         return install( obj, textures, std::move( tex ) );
     }
 
+    // A data buffer is a linear sequence of float4s, including multiple fields per record.
+    // Upload a partial last row separately so the driver never reads past the buffer.
+    g::result upload( g::array_object_mtr_t const obj, bool_t const update ) noexcept
+    {
+        auto & buffer = obj->data_buffer();
+        size_t fields = 0;
+        bool_t valid_layout = true;
+        buffer.for_each_layout_element( [ & ]( g::data_buffer_t::layout_element_cref_t field )
+        {
+            ++fields;
+            if( field.type != g::type::tfloat || field.type_struct != g::type_struct::vec4 )
+                valid_layout = false;
+        } );
+
+        auto const & name = obj->name();
+        if( !valid_layout || fields == 0 )
+            return fail( "Expected float4 array fields for " + name );
+
+        size_t const limit = max_texture_size;
+        if( !limit || buffer.get_num_elements() > limit * limit / fields ||
+            ( buffer.get_num_elements() && !buffer.data() ) )
+            return fail( "Invalid array size for " + name );
+
+        size_t const count = buffer.get_num_elements() * fields;
+        size_t const width = std::min( limit, std::max( count, size_t( 1 ) ) );
+        size_t const rows = count / width;
+        size_t const tail = count % width;
+        size_t const height = std::max( size_t( 1 ), rows + ( tail ? 1 : 0 ) );
+
+        array_texture tex;
+        if( update )
+        {
+            auto const it = arrays.find( obj->get_oid( bid ) );
+            if( it == arrays.end() || it->second.name != name ) return g::result::invalid_argument;
+            auto const & current = it->second;
+            if( current.width == GLsizei( width ) && current.height == GLsizei( height ) )
+                tex.id = current.id;
+        }
+
+        bool_t const allocate = !tex.id;
+        if( allocate )
+        {
+            tex.name = name;
+            tex.width = GLsizei( width );
+            tex.height = GLsizei( height );
+            GenTextures( 1, &tex.id );
+            if( !tex.id ) return fail( "Cannot allocate array " + name );
+        }
+
+        GLint previous = 0;
+        GetIntegerv( GL_TEXTURE_BINDING_2D, &previous );
+        BindTexture( GL_TEXTURE_2D, tex.id );
+        if( allocate )
+        {
+            TexStorage2D( GL_TEXTURE_2D, 1, GL_RGBA32F, tex.width, tex.height );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+        }
+
+        if( rows )
+            TexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, GLsizei( width ), GLsizei( rows ), GL_RGBA,
+                GL_FLOAT, buffer.data() );
+        if( tail )
+        {
+            auto const * const data = static_cast< GLubyte const * >( buffer.data() );
+            TexSubImage2D( GL_TEXTURE_2D, 0, 0, GLint( rows ), GLsizei( tail ), 1, GL_RGBA,
+                GL_FLOAT, data + rows * width * 4 * sizeof( GLfloat ) );
+        }
+        BindTexture( GL_TEXTURE_2D, GLuint( previous ) );
+
+        if( check( "Array upload" ) != g::result::ok )
+        {
+            if( allocate ) destroy( tex );
+            return g::result::failed;
+        }
+        if( !allocate ) return g::result::ok;
+        return install( obj, arrays, std::move( tex ) );
+    }
+
     bool_t compiled( GLuint const id, bool_t const link, motor::string_in_t label ) const noexcept
     {
         auto const status = link ? GetProgramiv : GetShaderiv;
@@ -751,7 +842,9 @@ struct es3_backend::pimpl : es3_api
     {
         GLuint const id = CreateShader( stage );
         if( !id ) return false;
-        auto const * const code = source.c_str();
+        // Raw string literals often put a newline before the ES version directive.
+        auto const first = source.find_first_not_of( " \t\r\n" );
+        auto const * const code = source.c_str() + ( first == motor::string_t::npos ? 0 : first );
         ShaderSource( id, 1, &code, nullptr );
         CompileShader( id );
         auto const ok = compiled(
@@ -771,6 +864,8 @@ struct es3_backend::pimpl : es3_api
         for( GLint i = 0; i < count; ++i )
         {
             GetActiveAttrib( shader.id, GLuint( i ), length, nullptr, &size, &type, name.data() );
+            // ANGLE may enumerate built-ins such as gl_VertexID alongside vertex inputs.
+            if( std::strncmp( name.data(), "gl_", 3 ) == 0 ) continue;
             auto const loc = GetAttribLocation( shader.id, name.data() );
             auto va = g::vertex_attribute::undefined;
             if( loc < 0 || size != 1 ||
@@ -942,11 +1037,22 @@ struct es3_backend::pimpl : es3_api
             auto & value = command.values.emplace_back();
             if( u.type == GL_SAMPLER_2D )
             {
-                auto const * const var = vs->find_texture_variable( u.name.c_str() );
-                if( !var ) return fail( "Missing sampler " + u.name );
-                value.texture_id = find_name( textures, var->get().name() );
+                auto const * const image = vs->find_texture_variable( u.name.c_str() );
+                auto const * const array = vs->find_array_variable( u.name.c_str() );
+                if( array && !array->get().name().empty() )
+                {
+                    if( image && !image->get().name().empty() )
+                        return fail( "Ambiguous image and array binding " + u.name );
+                    value.array_id = find_name( arrays, array->get().name() );
+                    if( value.array_id == invalid_id )
+                        return fail( "Missing array " + array->get().name() );
+                    continue;
+                }
+
+                if( !image ) return fail( "Missing sampler " + u.name );
+                value.texture_id = find_name( textures, image->get().name() );
                 if( value.texture_id == invalid_id )
-                    return fail( "Missing texture " + var->get().name() );
+                    return fail( "Missing texture " + image->get().name() );
                 continue;
             }
 
@@ -1031,6 +1137,8 @@ struct es3_backend::pimpl : es3_api
             GLsizei( rd.num_elems == invalid_id ? mesh.count - rd.start : rd.num_elems );
         for( auto const & val : command.values )
         {
+            if( val.array_id != invalid_id && arrays.find( val.array_id ) == arrays.end() )
+                return fail( "Stale array" );
             if( val.texture_id == invalid_id ) continue;
             auto const it = textures.find( val.texture_id );
             if( it == textures.end() ) return fail( "Stale texture" );
@@ -1086,7 +1194,9 @@ struct es3_backend::pimpl : es3_api
                 break;
             case GL_SAMPLER_2D:
                 ActiveTexture( GL_TEXTURE0 + unit );
-                BindTexture( GL_TEXTURE_2D, textures.at( val.texture_id ).id );
+                BindTexture( GL_TEXTURE_2D, val.array_id != invalid_id
+                                                ? arrays.at( val.array_id ).id
+                                                : textures.at( val.texture_id ).id );
                 Uniform1i( u.location, unit++ );
                 break;
             default:
@@ -1263,7 +1373,7 @@ g::result es3_backend::configure( g::state_object_mtr_t const obj ) noexcept
     motor::vector< g::render_state_sets_t > sets;
     obj->for_each(
         [ & ]( size_t const, g::render_state_sets_cref_t rs ) { sets.push_back( rs ); } );
-    if( sets.empty() ) return fail( "Empty render state" );
+    // A dynamic list can be empty until the first frame. push() checks its index.
     return _pimpl->install( obj, _pimpl->states, std::move( sets ) );
 }
 
@@ -1322,7 +1432,7 @@ g::result es3_backend::release( g::render_object_mtr_t const obj ) noexcept
 }
 
 g::result es3_backend::push(
-    g::state_object_mtr_t const obj, size_t const index, bool_t const push_state ) noexcept
+    g::state_object_mtr_t const obj, size_t const index, bool_t const ) noexcept
 {
     auto & stack = _pimpl->stack;
     if( !valid() || !obj || stack.empty() ) return g::result::invalid_argument;
@@ -1336,10 +1446,8 @@ g::result es3_backend::push(
     auto const next = stack.back() + delta;
     auto const result = _pimpl->apply( next, delta.clear_s.do_change );
     if( result != g::result::ok ) return result;
-    if( push_state )
-        stack.push_back( next );
-    else
-        stack.back() = next;
+    // Gen4 clients pair every push with a pop, including ImGui's push(..., false).
+    stack.push_back( next );
     return result;
 }
 
@@ -1428,19 +1536,21 @@ g::result es3_backend::use( g::streamout_object_mtr_t ) noexcept
     return fail( "streamout objects are not supported" );
 }
 
-g::result es3_backend::configure( g::array_object_mtr_t ) noexcept
+g::result es3_backend::configure( g::array_object_mtr_t const obj ) noexcept
 {
-    return fail( "array objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    return _pimpl->upload( obj, false );
 }
 
-g::result es3_backend::release( g::array_object_mtr_t ) noexcept
+g::result es3_backend::release( g::array_object_mtr_t const obj ) noexcept
 {
-    return fail( "array objects are not supported" );
+    return _pimpl->release( obj, _pimpl->arrays );
 }
 
-g::result es3_backend::update( g::array_object_mtr_t ) noexcept
+g::result es3_backend::update( g::array_object_mtr_t const obj ) noexcept
 {
-    return fail( "array objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    return _pimpl->upload( obj, true );
 }
 
 g::result es3_backend::configure( g::framebuffer_object_mtr_t const obj ) noexcept

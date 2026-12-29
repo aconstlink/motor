@@ -67,15 +67,7 @@ motor::core::types::bool_t motor::msl::detail::requires_es32( generatable_cref_t
         if( stage.type == shader_type::geometry_shader ) return true;
         for( auto const & v : stage.variables )
         {
-            if( v.binding == binding::primitive_id || v.type == type_t::as_data_buffer() )
-                return true;
-        }
-    }
-    for( auto const & fragment : source.frags )
-    {
-        for( auto const & parameter : fragment.sig.args )
-        {
-            if( parameter.type == type_t::as_data_buffer() ) return true;
+            if( v.binding == binding::primitive_id ) return true;
         }
     }
     return false;
