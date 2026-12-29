@@ -7,76 +7,55 @@
 
 #include "global.h"
 #include "semaphore.hpp"
+
+#include <functional>
 #include <thread>
 
 namespace motor
 {
-    namespace concurrent
+namespace concurrent
+{
+template < typename T >
+using funk_t = std::function< void_t( motor::concurrent::range_1d< T > const & ) >;
+
+template < typename T >
+void_t parallel_for( range_1d< T > const & r, funk_t< T > const f )
+{
+    T const count = r.difference();
+    size_t const num_splits = size_t( count ) < 100 ? 0 : std::thread::hardware_concurrency();
+
+    if( num_splits == 0 )
     {
-        template< typename T >
-        using funk_t = std::function< void_t ( motor::concurrent::range_1d< T > const & ) > ;
+        f( r );
+        return;
+    }
 
-        template< typename T >
-        void_t parallel_for( motor::concurrent::range_1d< T > const& r, motor::concurrent::funk_t<T> f )
+    T const per_task = count / T( num_splits );
+    T const remainder = count - per_task * T( num_splits );
+    size_t const num_tasks = num_splits + ( remainder > 0 ? 1 : 0 );
+
+    semaphore_t sem_counter( num_tasks );
+    T start = r.begin();
+
+    for( size_t i = 0; i < num_tasks; ++i )
+    {
+        T const end = i == num_splits ? r.end() : start + per_task;
+        range_1d< T > const part( start, end );
+
+        // Each task owns its range, including the optional remainder.
+        auto const run = [ part, &f, &sem_counter ]( task_t::task_funk_param_in_t )
         {
-            typedef motor::concurrent::range_1d<T> range_t ;
+            f( part );
+            --sem_counter;
+        };
 
-            //
-            // make simple for if input space is too small
-            //
-            if( size_t( r.difference() ) < 100 )
-            {
-                f(r) ;
-                return ;
-            }
+        global_t::schedule( motor::shared( task_t( run ) ), schedule_type::pool );
+        start = end;
+    }
 
-            // 
-            // do parallel_for
-            //
+    global_t::yield( [ &sem_counter ]( void_t ) { return sem_counter != 0; } );
 
-            size_t const num_splits = std::thread::hardware_concurrency() ;
-
-            T const per_task = r.difference() / T( num_splits ) ;
-            T const rest_task = r.difference() - per_task * T( num_splits ) ;
-            
-            motor::concurrent::semaphore_t sem_counter( num_splits + (rest_task > 0 ? 1 : 0) ) ;
-
-            T start = r.begin() ;
-
-            for( size_t i=0; i<num_splits; ++i ) 
-            {
-                T end = start + per_task ;
-                range_t const lr( start, end ) ;
-
-                motor::concurrent::global_t::schedule( motor::shared( 
-                    motor::concurrent::task_t( [&, lr]( motor::concurrent::task_t::task_funk_param_in_t )
-                {
-                    f( lr ) ;
-                    --sem_counter ;
-                } ) ), motor::concurrent::schedule_type::pool ) ;
-
-                start = end ;
-            }
-
-            if( rest_task > 0 )
-            {
-                T end = start + rest_task ;
-                range_t lr( start, end ) ;
-
-                motor::concurrent::global_t::schedule( motor::shared( 
-                    motor::concurrent::task_t( [&]( motor::concurrent::task_t::task_funk_param_in_t )
-                {
-                    f( lr ) ;
-                    --sem_counter ;
-                } ) ), motor::concurrent::schedule_type::pool );
-            }
-
-            motor::concurrent::global_t::yield( [&]( void_t )
-            {
-                return sem_counter != 0 ;
-            } ) ;
-
-            #if 0
+#if 0
             size_t const num_threads = std::thread::hardware_concurrency() ;
 
             motor_typedefs( motor::concurrent::job_1d<T>, job ) ;
@@ -156,8 +135,8 @@ namespace motor
                 while( num_jobs > 0 ) cv.wait( lk ) ;
             }
 
-            #endif
-        }
-        
-    }
+#endif
 }
+
+} // namespace concurrent
+} // namespace motor
