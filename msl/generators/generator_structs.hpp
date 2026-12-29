@@ -8,6 +8,8 @@
 #include "../symbol.hpp"
 #include "../parser_structs.hpp"
 
+#include <string_view>
+
 namespace motor
 {
 namespace msl
@@ -114,7 +116,16 @@ struct repl_sym
 motor_typedef( repl_sym );
 motor_typedefs( motor::vector< repl_sym >, repl_syms );
 
-static motor::string_t perform_repl( motor::string_t s, repl_syms_cref_t repls ) noexcept
+// Fixed opcode tables refer to literals and need no allocator at startup or shutdown.
+struct builtin_rule
+{
+    std::string_view what;
+    motor::string_t ( *repl )( motor::vector< motor::string_t > const & );
+};
+
+// ESSL3 still supplies its owning repl_syms_t.
+template < typename Rules >
+static motor::string_t perform_repl( motor::string_t s, Rules const & repls ) noexcept
 {
     if( s.empty() ) return s;
 
@@ -155,7 +166,7 @@ static motor::string_t perform_repl( motor::string_t s, repl_syms_cref_t repls )
             p0 = s.replace( p0, ( --beg ) - p0, repl.repl( args ) ).find( repl.what, p0 );
         }
     }
-    return std::move( s );
+    return s;
 }
 } // namespace msl
 

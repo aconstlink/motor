@@ -45,15 +45,7 @@ class MOTOR_MSL_API generator
         motor::msl::generated_code_t genc;
         motor::msl::variable_mappings_t mappings = this_t::generate( genc );
 
-        motor::msl::generated_code_t::shaders_t shaders;
-        {
-            auto const shds = G().generate( _genable, mappings );
-            for( auto shd_ : shds )
-            {
-                shaders.emplace_back( shd_ );
-            }
-            genc.shaders = std::move( shaders );
-        }
+        genc.shaders = G().generate( _genable, mappings );
         return genc;
     }
 };

@@ -15,471 +15,690 @@ namespace this_file_glsl4
 //*******************************************************************************************************
 motor::string_t replace_buildin_symbols( motor::string_rref_t code ) noexcept
 {
-    motor::msl::repl_syms_t const repls = {
-        { motor::string_t( ":cmul:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "mul ( INVALID_ARGS ) ";
-        return args[ 0 ] + " * " + args[ 1 ];
-    } },
-        { motor::string_t( ":mmul:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "mmul ( INVALID_ARGS ) ";
-        return args[ 0 ] + " * " + args[ 1 ];
-    } },
-        { motor::string_t( ":add_asg:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "add_asg ( INVALID_ARGS ) ";
-        return args[ 0 ] + " += " + args[ 1 ];
-    } },
-        { motor::string_t( ":sub_asg:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "sub_asg ( INVALID_ARGS ) ";
-        return args[ 0 ] + " -= " + args[ 1 ];
-    } },
-        { motor::string_t( ":mul_asg:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "mul_asg ( INVALID_ARGS ) ";
-        return args[ 0 ] + " *= " + args[ 1 ];
-    } },
-        { motor::string_t( ":lor:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "lor ( INVALID_ARGS ) ";
-        return args[ 0 ] + " || " + args[ 1 ];
-    } },
-        { motor::string_t( ":land:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "land ( INVALID_ARGS ) ";
-        return args[ 0 ] + " && " + args[ 1 ];
-    } },
-        { motor::string_t( ":add:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 0 || args.size() > 2 ) return "add ( INVALID_ARGS ) ";
-        return args.size() == 1 ? "+ " + args[ 0 ] : args[ 0 ] + " + " + args[ 1 ];
-    } },
-        { motor::string_t( ":sub:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 0 || args.size() > 2 ) return "sub ( INVALID_ARGS ) ";
-        return args.size() == 1 ? "- " + args[ 0 ] : args[ 0 ] + " - " + args[ 1 ];
-    } },
-        { motor::string_t( ":plus:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "plus ( INVALID_ARGS ) ";
-        return " + " + args[ 0 ];
-    } },
-        { motor::string_t( ":minus:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "minus ( INVALID_ARGS ) ";
-        return " - " + args[ 0 ];
-    } },
-        { motor::string_t( ":div:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "div ( INVALID_ARGS ) ";
-        return args[ 0 ] + " / " + args[ 1 ];
-    } },
-        { motor::string_t( ":pulse:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "pulse ( INVALID_ARGS ) ";
-        return "( step ( " + args[ 0 ] + " , " + args[ 2 ] + " ) - " + "step ( " + args[ 1 ] +
-               " , " + args[ 2 ] + " ) )";
-    } },
-        { motor::string_t( ":smoothstep:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "smoothstep ( INVALID_ARGS ) ";
-        return "smoothstep ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " )";
-    } },
-        { motor::string_t( ":smoothpulse:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "smoothpulse ( INVALID_ARGS ) ";
-        return "( smoothstep ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 4 ] + " ) - " +
-               "smoothstep ( " + args[ 2 ] + " , " + args[ 3 ] + " , " + args[ 4 ] + " ) )";
-    } },
-        { motor::string_t( ":clamp:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "clamp ( INVALID_ARGS ) ";
-        return "clamp ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " )";
-    } },
-        { motor::string_t( ":texture:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "texture ( INVALID_ARGS ) ";
-        return "texture( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":rt_texcoords:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "rt_texcoords ( INVALID_ARGS ) ";
-        return args[ 0 ];
-    } },
-        { motor::string_t( ":rt_texture:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "rt_texture ( INVALID_ARGS ) ";
-        return "texture( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":rt_texture_offset:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "rt_texture_offset ( INVALID_ARGS ) ";
-        return "textureOffset( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " ) ";
-    } },
-        { motor::string_t( ":ls:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return " << ( INVALID_ARGS ) ";
-        return args[ 0 ] + " << " + args[ 1 ];
-    } },
-        { motor::string_t( ":rs:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return ">> ( INVALID_ARGS ) ";
-        return args[ 0 ] + " >> " + args[ 1 ];
-    } },
-        { motor::string_t( ":leq:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "leq ( INVALID_ARGS ) ";
-        return args[ 0 ] + " <= " + args[ 1 ];
-    } },
-        { motor::string_t( ":geq:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "geq ( INVALID_ARGS ) ";
-        return args[ 0 ] + " >= " + args[ 1 ];
-    } },
-        { motor::string_t( ":neq:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "neq ( INVALID_ARGS ) ";
-        return args[ 0 ] + " != " + args[ 1 ];
-    } },
-        { motor::string_t( ":eqeq:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "eqeq ( INVALID_ARGS ) ";
-        return args[ 0 ] + " == " + args[ 1 ];
-    } },
-        { motor::string_t( ":lt:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "lt ( INVALID_ARGS ) ";
-        return args[ 0 ] + " < " + args[ 1 ];
-    } },
-        { motor::string_t( ":gt:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "gt ( INVALID_ARGS ) ";
-        return args[ 0 ] + " > " + args[ 1 ];
-    } },
-        { motor::string_t( ":lt_vec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "lessThan ( INVALID_ARGS ) ";
-        return "lessThan( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":gt_vec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "greaterThan ( INVALID_ARGS ) ";
-        return "greaterThan( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":lte_vec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "lessThanEqual ( INVALID_ARGS ) ";
-        return "lessThanEqual( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":gte_vec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "greaterThanEqual ( INVALID_ARGS ) ";
-        return "greaterThanEqual( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":eqeq_vec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "equal ( INVALID_ARGS ) ";
-        return "equal( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":neq_vec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "notEqual ( INVALID_ARGS ) ";
-        return "notEqual( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":any:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "any ( INVALID_ARGS ) ";
-        return "any( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":all:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "all ( INVALID_ARGS ) ";
-        return "all( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":ret:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "ret ( INVALID_ARGS ) ";
-        return "return " + args[ 0 ];
-    } },
-        { motor::string_t( ":mix:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "mix ( INVALID_ARGS ) ";
-        return "mix ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " ) ";
-    } },
-        { motor::string_t( ":inc:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "++ ( INVALID_ARGS ) ";
-        return "++ ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":dec:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "-- ( INVALID_ARGS ) ";
-        return "-- ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":inc_post:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "++ ( INVALID_ARGS ) ";
-        return "( " + args[ 0 ] + " ) ++ ";
-    } },
-        { motor::string_t( ":dec_post:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "-- ( INVALID_ARGS ) ";
-        return "( " + args[ 0 ] + " ) -- ";
-    } },
-        { motor::string_t( ":fract:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "fract ( INVALID_ARGS ) ";
-        return "fract ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":mod:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "mod ( INVALID_ARGS ) ";
-        return "mod ( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-        // return "( " + args[0] + " - " + args[1] + " *  floor ( " + args[0] +" / " + args[1] + " )
-        // )" ;
-    } },
-        { motor::string_t( ":ceil:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "ceil ( INVALID_ARGS ) ";
-        return "ceil ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":floor:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "floor ( INVALID_ARGS ) ";
-        return "sign ( " + args[ 0 ] + " ) * floor ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":abs:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "abs ( INVALID_ARGS ) ";
-        return "abs ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":dot:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "dot ( INVALID_ARGS ) ";
-        return "dot ( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":pow:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "pow ( INVALID_ARGS ) ";
-        return "pow ( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":min:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "min ( INVALID_ARGS ) ";
-        return "min ( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":max:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "max ( INVALID_ARGS ) ";
-        return "max ( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":as_vec2:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "as_vec2 ( INVALID_ARGS ) ";
-        return "vec2 ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":as_vec3:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "as_vec3 ( INVALID_ARGS ) ";
-        return "vec3 ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":as_vec4:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 1 ) return "as_vec4 ( INVALID_ARGS ) ";
-        return "vec4 ( " + args[ 0 ] + " ) ";
-    } },
-        { motor::string_t( ":make_array:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() < 3 ) return "make_array ( INVALID_ARGS ) ";
-        motor::string_t tmp;
-        for( size_t i = 0; i < args.size() - 3; ++i ) tmp += args[ 3 + i ] + " , ";
-        tmp = tmp.substr( 0, tmp.size() - 3 );
-        return args[ 0 ] + " " + args[ 1 ] + " [ " + args[ 2 ] + " ] = " + args[ 0 ] + " [ " +
-               args[ 2 ] + " ] " + " ( " + tmp + " ) ";
-    } },
-        { motor::string_t( ":texture_offset:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 3 ) return "texture_offset ( INVALID_ARGS ) ";
-        return "textureOffset ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " ) ";
-    } },
-        { motor::string_t( ":texture_dims:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "textureSize( " + args[ 0 ] + " , 0 ) ";
-        if( args.size() == 2 ) return "textureSize( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
+    if( code.find( ':' ) == motor::string_t::npos ) return std::move( code );
 
-        return "texture_dims ( INVALID_ARGS ) ";
-    } },
+    // clang-format off
+    static constexpr motor::msl::builtin_rule repls[] =
+    {
+        {
+            ":cmul:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "mul ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " * " + args[ 1 ] ;
+            }
+        },
+        {
+            ":mmul:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "mmul ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " * " + args[ 1 ] ;
+            }
+        },
+        {
+            ":add_asg:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "add_asg ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " += " + args[ 1 ] ;
+            }
+        },
+        {
+            ":sub_asg:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "sub_asg ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " -= " + args[ 1 ] ;
+            }
+        },
+        {
+            ":mul_asg:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "mul_asg ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " *= " + args[ 1 ] ;
+            }
+        },
+        {
+            ":lor:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "lor ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " || " + args[ 1 ] ;
+            }
+        },
+        {
+            ":land:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "land ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " && " + args[ 1 ] ;
+            }
+        },
+        {
+            ":add:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 0 || args.size() > 2 ) return "add ( INVALID_ARGS ) " ;
+                return args.size() == 1 ? "+ " + args[ 0 ] : args[ 0 ] + " + " + args[ 1 ] ;
+            }
+        },
+        {
+            ":sub:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 0 || args.size() > 2 ) return "sub ( INVALID_ARGS ) " ;
+                return args.size() == 1 ? "- " + args[ 0 ] : args[ 0 ] + " - " + args[ 1 ] ;
+            }
+        },
+        {
+            ":plus:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "plus ( INVALID_ARGS ) " ;
+                return " + " + args[ 0 ] ;
+            }
+        },
+        {
+            ":minus:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "minus ( INVALID_ARGS ) " ;
+                return " - " + args[ 0 ] ;
+            }
+        },
+        {
+            ":div:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "div ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " / " + args[ 1 ] ;
+            }
+        },
+        {
+            ":pulse:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "pulse ( INVALID_ARGS ) " ;
+                return "( step ( " + args[ 0 ] + " , " + args[ 2 ] + " ) - " + "step ( " + args[ 1 ] +
+                       " , " + args[ 2 ] + " ) )" ;
+            }
+        },
+        {
+            ":smoothstep:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "smoothstep ( INVALID_ARGS ) " ;
+                return "smoothstep ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " )" ;
+            }
+        },
+        {
+            ":smoothpulse:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "smoothpulse ( INVALID_ARGS ) " ;
+                return "( smoothstep ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 4 ] + " ) - " +
+                       "smoothstep ( " + args[ 2 ] + " , " + args[ 3 ] + " , " + args[ 4 ] + " ) )" ;
+            }
+        },
+        {
+            ":clamp:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "clamp ( INVALID_ARGS ) " ;
+                return "clamp ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " )" ;
+            }
+        },
+        {
+            ":texture:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "texture ( INVALID_ARGS ) " ;
+                return "texture( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":rt_texcoords:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "rt_texcoords ( INVALID_ARGS ) " ;
+                return args[ 0 ] ;
+            }
+        },
+        {
+            ":rt_texture:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "rt_texture ( INVALID_ARGS ) " ;
+                return "texture( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":rt_texture_offset:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "rt_texture_offset ( INVALID_ARGS ) " ;
+                return "textureOffset( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " ) " ;
+            }
+        },
+        {
+            ":ls:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return " << ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " << " + args[ 1 ] ;
+            }
+        },
+        {
+            ":rs:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return ">> ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " >> " + args[ 1 ] ;
+            }
+        },
+        {
+            ":leq:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "leq ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " <= " + args[ 1 ] ;
+            }
+        },
+        {
+            ":geq:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "geq ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " >= " + args[ 1 ] ;
+            }
+        },
+        {
+            ":neq:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "neq ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " != " + args[ 1 ] ;
+            }
+        },
+        {
+            ":eqeq:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "eqeq ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " == " + args[ 1 ] ;
+            }
+        },
+        {
+            ":lt:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "lt ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " < " + args[ 1 ] ;
+            }
+        },
+        {
+            ":gt:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "gt ( INVALID_ARGS ) " ;
+                return args[ 0 ] + " > " + args[ 1 ] ;
+            }
+        },
+        {
+            ":lt_vec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "lessThan ( INVALID_ARGS ) " ;
+                return "lessThan( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":gt_vec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "greaterThan ( INVALID_ARGS ) " ;
+                return "greaterThan( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":lte_vec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "lessThanEqual ( INVALID_ARGS ) " ;
+                return "lessThanEqual( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":gte_vec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "greaterThanEqual ( INVALID_ARGS ) " ;
+                return "greaterThanEqual( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":eqeq_vec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "equal ( INVALID_ARGS ) " ;
+                return "equal( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":neq_vec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "notEqual ( INVALID_ARGS ) " ;
+                return "notEqual( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":any:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "any ( INVALID_ARGS ) " ;
+                return "any( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":all:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "all ( INVALID_ARGS ) " ;
+                return "all( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":ret:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "ret ( INVALID_ARGS ) " ;
+                return "return " + args[ 0 ] ;
+            }
+        },
+        {
+            ":mix:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "mix ( INVALID_ARGS ) " ;
+                return "mix ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " ) " ;
+            }
+        },
+        {
+            ":inc:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "++ ( INVALID_ARGS ) " ;
+                return "++ ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":dec:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "-- ( INVALID_ARGS ) " ;
+                return "-- ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":inc_post:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "++ ( INVALID_ARGS ) " ;
+                return "( " + args[ 0 ] + " ) ++ " ;
+            }
+        },
+        {
+            ":dec_post:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "-- ( INVALID_ARGS ) " ;
+                return "( " + args[ 0 ] + " ) -- " ;
+            }
+        },
+        {
+            ":fract:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "fract ( INVALID_ARGS ) " ;
+                return "fract ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":mod:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "mod ( INVALID_ARGS ) " ;
+                return "mod ( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+                // return "( " + args[0] + " - " + args[1] + " *  floor ( " + args[0] +" / " + args[1] + " )
+                // )" ;
+            }
+        },
+        {
+            ":ceil:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "ceil ( INVALID_ARGS ) " ;
+                return "ceil ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":floor:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "floor ( INVALID_ARGS ) " ;
+                return "sign ( " + args[ 0 ] + " ) * floor ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":abs:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "abs ( INVALID_ARGS ) " ;
+                return "abs ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":dot:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "dot ( INVALID_ARGS ) " ;
+                return "dot ( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":pow:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "pow ( INVALID_ARGS ) " ;
+                return "pow ( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":min:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "min ( INVALID_ARGS ) " ;
+                return "min ( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":max:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "max ( INVALID_ARGS ) " ;
+                return "max ( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":as_vec2:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "as_vec2 ( INVALID_ARGS ) " ;
+                return "vec2 ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":as_vec3:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "as_vec3 ( INVALID_ARGS ) " ;
+                return "vec3 ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":as_vec4:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 1 ) return "as_vec4 ( INVALID_ARGS ) " ;
+                return "vec4 ( " + args[ 0 ] + " ) " ;
+            }
+        },
+        {
+            ":make_array:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() < 3 ) return "make_array ( INVALID_ARGS ) " ;
+                motor::string_t tmp ;
+                for( size_t i = 0; i < args.size() - 3; ++i ) tmp += args[ 3 + i ] + " , " ;
+                tmp = tmp.substr( 0, tmp.size() - 3 ) ;
+                return args[ 0 ] + " " + args[ 1 ] + " [ " + args[ 2 ] + " ] = " + args[ 0 ] + " [ " +
+                       args[ 2 ] + " ] " + " ( " + tmp + " ) " ;
+            }
+        },
+        {
+            ":texture_offset:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 3 ) return "texture_offset ( INVALID_ARGS ) " ;
+                return "textureOffset ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] + " ) " ;
+            }
+        },
+        {
+            ":texture_dims:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "textureSize( " + args[ 0 ] + " , 0 ) " ;
+                if( args.size() == 2 ) return "textureSize( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
 
-        { motor::string_t( ":ndc_coords:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        // ndc_coords( vec4( proj ) )
-        if( args.size() == 1 ) return "__msl_bi_ndc_coords__( " + args[ 0 ] + " ) ";
+                return "texture_dims ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":ndc_coords:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                // ndc_coords( vec4( proj ) )
+                if( args.size() == 1 ) return "__msl_bi_ndc_coords__( " + args[ 0 ] + " ) " ;
 
-        return "ndc_coords ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":linear_depth:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        // linear_depth( depth, near, far )
-        if( args.size() == 3 )
-            return "__msl_bi_linear_depth__( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] +
-                   " ) ";
+                return "ndc_coords ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":linear_depth:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                // linear_depth( depth, near, far )
+                if( args.size() == 3 )
+                    return "__msl_bi_linear_depth__( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] +
+                           " ) " ;
 
-        return "linear_depth ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":emit_vertex:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 0 ) return "emit_vertex( INVALID_ARGS ) ";
+                return "linear_depth ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":emit_vertex:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 0 ) return "emit_vertex( INVALID_ARGS ) " ;
 
-        return "EmitVertex ( ) ";
-    } },
-        { motor::string_t( ":end_primitive:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 0 ) return "end_primitive( INVALID_ARGS ) ";
-        return "EndPrimitive ( ) ";
-    } },
-        { motor::string_t( ":fetch_data:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() != 2 ) return "fetch_data ( INVALID_ARGS ) ";
-        return "texelFetch ( " + args[ 0 ] + ", " + args[ 1 ] + " ) ";
-    } },
-        { motor::string_t( ":rand_1:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_rand_1_msl_( " + args[ 0 ] + " ) ";
+                return "EmitVertex ( ) " ;
+            }
+        },
+        {
+            ":end_primitive:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 0 ) return "end_primitive( INVALID_ARGS ) " ;
+                return "EndPrimitive ( ) " ;
+            }
+        },
+        {
+            ":fetch_data:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() != 2 ) return "fetch_data ( INVALID_ARGS ) " ;
+                return "texelFetch ( " + args[ 0 ] + ", " + args[ 1 ] + " ) " ;
+            }
+        },
+        {
+            ":rand_1:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_rand_1_msl_( " + args[ 0 ] + " ) " ;
 
-        return "rand_1 ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":rand_4:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_rand_4_msl_( " + args[ 0 ] + " ) ";
+                return "rand_1 ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":rand_4:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_rand_4_msl_( " + args[ 0 ] + " ) " ;
 
-        return "rand_1d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":noise_1:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_noise_1_msl_( " + args[ 0 ] + " ) ";
-        if( args.size() == 2 ) return "_msl_bi_noise_1_msl_( " + args[ 0 ] + " ) ";
+                return "rand_1d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":noise_1:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_noise_1_msl_( " + args[ 0 ] + " ) " ;
+                if( args.size() == 2 ) return "_msl_bi_noise_1_msl_( " + args[ 0 ] + " ) " ;
 
-        return "noise_1d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":perlin_1:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_perlin_1_2_msl_( " + args[ 0 ] + " , 50 ) ";
-        if( args.size() == 2 )
-            return "_msl_bi_perlin_1_2_msl_( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
+                return "noise_1d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":perlin_1:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_perlin_1_2_msl_( " + args[ 0 ] + " , 50 ) " ;
+                if( args.size() == 2 )
+                    return "_msl_bi_perlin_1_2_msl_( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
 
-        return "perlin_1d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":perlin_2:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_perlin_2d_msl_( " + args[ 0 ] + " ) ";
-        return "perlin_2d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":perlin_3:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_perlin_3d_msl_( " + args[ 0 ] + " ) ";
-        return "perlin_3d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":snoise_2:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_snoise_2d_msl_( " + args[ 0 ] + " ) ";
-        return "snoise_2d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":snoise_3:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 ) return "_msl_bi_snoise_3d_msl_( " + args[ 0 ] + " ) ";
-        return "snoise_3d ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":iqnoise:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 3 )
-            return "_msl_bi_iqnoise_msl_ ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] +
-                   " ) ";
-        return "iqnoise ( INVALID_ARGS ) ";
-    } },
-        { motor::string_t( ":fbm_1:" ),
-            [ = ]( motor::vector< motor::string_t > const & args ) -> motor::string_t
-    {
-        if( args.size() == 1 )
-            return "_msl_bi_fbm_1d_msl_ ( " + args[ 0 ] + " , 5 ) ";
-        else if( args.size() == 2 )
-            return "_msl_bi_fbm_1d_msl_ ( " + args[ 0 ] + " , " + args[ 1 ] + " ) ";
-        return "fbm_1d ( INVALID_ARGS ) ";
-    } }
-
-    };
+                return "perlin_1d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":perlin_2:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_perlin_2d_msl_( " + args[ 0 ] + " ) " ;
+                return "perlin_2d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":perlin_3:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_perlin_3d_msl_( " + args[ 0 ] + " ) " ;
+                return "perlin_3d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":snoise_2:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_snoise_2d_msl_( " + args[ 0 ] + " ) " ;
+                return "snoise_2d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":snoise_3:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 ) return "_msl_bi_snoise_3d_msl_( " + args[ 0 ] + " ) " ;
+                return "snoise_3d ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":iqnoise:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 3 )
+                    return "_msl_bi_iqnoise_msl_ ( " + args[ 0 ] + " , " + args[ 1 ] + " , " + args[ 2 ] +
+                           " ) " ;
+                return "iqnoise ( INVALID_ARGS ) " ;
+            }
+        },
+        {
+            ":fbm_1:",
+            []( motor::vector< motor::string_t > const & args )
+                -> motor::string_t
+            {
+                if( args.size() == 1 )
+                    return "_msl_bi_fbm_1d_msl_ ( " + args[ 0 ] + " , 5 ) " ;
+                else if( args.size() == 2 )
+                    return "_msl_bi_fbm_1d_msl_ ( " + args[ 0 ] + " , " + args[ 1 ] + " ) " ;
+                return "fbm_1d ( INVALID_ARGS ) " ;
+            }
+        }
+    } ;
+    // clang-format on
 
     return motor::msl::perform_repl( std::move( code ), repls );
 }
@@ -528,54 +747,79 @@ static size_t as_number( api_build_in_types const i ) noexcept
 motor::core::types::bool_t buildin_by_opcode(
     motor::msl::buildin_type const bit, motor::msl::api_specific_buildins_t & ret ) noexcept
 {
-    motor::msl::api_specific_buildins_t const api_buildins = {
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_rand_1_msl_",
+    // clang-format off
+    motor::msl::api_specific_buildins_t const api_buildins =
+    {
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_rand_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_float(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
                 "return fract ( sin(x) * 43983.5453123 ) ;",
-            } },
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_rand_1_msl_",
+            }
+        },
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_rand_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec2(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
                 "return fract(sin(dot(x, vec2(12.8989, 4.1414))) * 43983.4549);",
-            } },
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_rand_1_msl_",
+            }
+        },
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_rand_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec3(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
                 "return fract( sin( dot( x, vec3( 12.8989, 4.1414, 23.94873 ) ) ) * 43983.4549 );",
-            } },
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_rand_1_msl_",
+            }
+        },
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_rand_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec4(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
-                "return fract ( sin ( dot ( x, vec4( 12.8989, 4.1414, 823.48367, 93.20831 ) ) ) * "
-                "43983.4549 );",
-            } },
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_vec4(), "_msl_bi_rand_4_msl_",
+                "return fract ( sin ( dot ( x, vec4( 12.8989, 4.1414, 823.48367, 93.20831 ) ) ) * 43983.4549 );",
+            }
+        },
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_vec4(),
+                "_msl_bi_rand_4_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec4(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
                 R"( return vec4( 
@@ -585,71 +829,88 @@ motor::core::types::bool_t buildin_by_opcode(
                         fract ( sin ( dot ( x, vec4( 93.20831, 12.8989, 4.1414, 823.48367 ) ) ) * 8383.4579 )
                         ) ;
                     )",
-            } },
+            }
+        },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_noise_1_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_noise_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_float(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
-            { "float f1 = floor ( x ) ;", "float fc = fract ( x ) ;",
-                this_file_glsl4::replace_buildin_symbols(
-                    "return mix ( :rand_1: ( f1 ) , :rand_1: ( f1 + 1.0 ) , fc ) ;" ) },
+            {
+                "float f1 = floor ( x ) ;",
+                "float fc = fract ( x ) ;",
+                this_file_glsl4::replace_buildin_symbols("return mix ( :rand_1: ( f1 ) , :rand_1: ( f1 + 1.0 ) , fc ) ;" )                },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_noise_1_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_noise_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec2(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
-            { "vec2 ip = floor ( x ) ;", "vec2 u = fract ( x ); ",
-                "u = u * u * ( 3.0 - 2.0 * u ) ;", "float res = mix( ",
-                this_file_glsl4::replace_buildin_symbols(
-                    "mix ( :rand_1: ( ip ) , :rand_1: ( ip + vec2 ( 1.0 , 0.0 ) ) , u.x )," ),
-                this_file_glsl4::replace_buildin_symbols(
-                    "mix( :rand_1: ( ip+vec2( 0.0,1.0 ) ), :rand_1: ( ip+vec2 ( 1.0,1.0 ) ) "
-                    ",u.x),u.y);" ),
-                "return res*res;" },
+            {
+                "vec2 ip = floor ( x ) ;",
+                "vec2 u = fract ( x ); ",
+                "u = u * u * ( 3.0 - 2.0 * u ) ;",
+                "float res = mix( ",
+                this_file_glsl4::replace_buildin_symbols( "mix ( :rand_1: ( ip ) , :rand_1: ( ip + vec2 ( 1.0 , 0.0 ) ) , u.x )," ),
+                this_file_glsl4::replace_buildin_symbols( "mix( :rand_1: ( ip+vec2( 0.0,1.0 ) ), :rand_1: ( ip+vec2 ( 1.0,1.0 ) ) ,u.x),u.y);"),
+                "return res*res;"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_noise_1_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_noise_1_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec3(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
-            { "vec3 a = floor(x);"
-              "vec3 d = x - a;"
-              "d = d * d * (3.0 - 2.0 * d);"
+            {
+                "vec3 a = floor(x);"
+                "vec3 d = x - a;"
+                "d = d * d * (3.0 - 2.0 * d);"
 
-              "vec4 b = a.xxyy + vec4(0.0, 1.0, 0.0, 1.0);"
-              "vec4 k1 = _msl_internal_perm_4_msl_(b.xyxy);"
-              "vec4 k2 = _msl_internal_perm_4_msl_(k1.xyxy + b.zzww);"
+                "vec4 b = a.xxyy + vec4(0.0, 1.0, 0.0, 1.0);"
+                "vec4 k1 = _msl_internal_perm_4_msl_(b.xyxy);"
+                "vec4 k2 = _msl_internal_perm_4_msl_(k1.xyxy + b.zzww);"
 
-              "vec4 c = k2 + a.zzzz;"
-              "vec4 k3 = _msl_internal_perm_4_msl_(c);"
-              "vec4 k4 = _msl_internal_perm_4_msl_(c + 1.0);"
+                "vec4 c = k2 + a.zzzz;"
+                "vec4 k3 = _msl_internal_perm_4_msl_(c);"
+                "vec4 k4 = _msl_internal_perm_4_msl_(c + 1.0);"
 
-              "vec4 o1 = fract(k3 * (1.0 / 41.0));"
-              "vec4 o2 = fract(k4 * (1.0 / 41.0));"
+                "vec4 o1 = fract(k3 * (1.0 / 41.0));"
+                "vec4 o2 = fract(k4 * (1.0 / 41.0));"
 
-              "vec4 o3 = o2 * d.z + o1 * (1.0 - d.z);"
-              "vec2 o4 = o3.yw * d.x + o3.xz * (1.0 - d.x);"
+                "vec4 o3 = o2 * d.z + o1 * (1.0 - d.z);"
+                "vec2 o4 = o3.yw * d.x + o3.xz * (1.0 - d.x);"
 
-              "return o4.y * d.y + o4.x * (1.0 - d.y);" },
+                "return o4.y * d.y + o4.x * (1.0 - d.y);"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_vec3(), "_msl_internal_perm_3_msl_",
+            {
+                motor::msl::type_t::as_vec3(),
+                "_msl_internal_perm_3_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec3(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
                 "return mod(x*x, 289.0);"
@@ -659,11 +920,14 @@ motor::core::types::bool_t buildin_by_opcode(
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_vec4(), "_msl_internal_perm_4_msl_",
+            {
+                motor::msl::type_t::as_vec4(),
+                "_msl_internal_perm_4_msl_",
                 // motor::msl::signature_t::args_t
                 {
                     { motor::msl::type_t::as_vec4(), "x" },
-                } },
+                }
+            },
             // fragmetns_t/strings_t
             {
                 "return mod(x*x, 289.0);"
@@ -673,60 +937,86 @@ motor::core::types::bool_t buildin_by_opcode(
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_internal_perlin_1d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_internal_perlin_1d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "p" },
-                    { motor::msl::type_t::as_float(), "freq" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "p" },
+                    { motor::msl::type_t::as_float(), "freq" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "float pi = 3.14159265358979323846 ;"
-              "vec2 ij = floor(p/freq);"
-              "vec2 xy = mod(p,freq)/freq;"
-              "xy = .5*(1.-cos(pi*xy));"
-              "float a = _msl_bi_rand_1_msl_ ( (ij+vec2(0.,0.)) ) ;"
-              "float b = _msl_bi_rand_1_msl_ ( (ij+vec2(1.,0.)) ) ;"
-              "float c = _msl_bi_rand_1_msl_ ( (ij+vec2(0.,1.)) ) ;"
-              "float d = _msl_bi_rand_1_msl_ ( (ij+vec2(1.,1.)) ) ;"
-              "float x1 = mix(a, b, xy.x);"
-              "float x2 = mix(c, d, xy.x);"
-              "return mix(x1, x2, xy.y);" },
+            {
+                "float pi = 3.14159265358979323846 ;"
+                "vec2 ij = floor(p/freq);"
+                "vec2 xy = mod(p,freq)/freq;"
+                "xy = .5*(1.-cos(pi*xy));"
+                "float a = _msl_bi_rand_1_msl_ ( (ij+vec2(0.,0.)) ) ;"
+                "float b = _msl_bi_rand_1_msl_ ( (ij+vec2(1.,0.)) ) ;"
+                "float c = _msl_bi_rand_1_msl_ ( (ij+vec2(0.,1.)) ) ;"
+                "float d = _msl_bi_rand_1_msl_ ( (ij+vec2(1.,1.)) ) ;"
+                "float x1 = mix(a, b, xy.x);"
+                "float x2 = mix(c, d, xy.x);"
+                "return mix(x1, x2, xy.y);"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_perlin_1_2_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_perlin_1_2_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "p" },
-                    { motor::msl::type_t::as_int(), "iter" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "p" },
+                    { motor::msl::type_t::as_int(), "iter" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "float persistance = .5;"
-              "float n = 0.;"
-              "float normK = 0.;"
-              "float f = 4.;"
-              "float amp = 1.;"
-              //"int iCount = 0;"
-              "for (int i = 0; i<iter; i++){"
-              "n+=amp*_msl_internal_perlin_1d_msl_(p, f);"
-              "f*=2.;"
-              "normK+=amp;"
-              "amp*=persistance;"
-              //"if (iCount == res) break;"
-              //    "iCount++;"
-              "}"
-              "float nf = n/normK;"
-              "return nf*nf*nf*nf;" },
+            {
+                "float persistance = .5;"
+                "float n = 0.;"
+                "float normK = 0.;"
+                "float f = 4.;"
+                "float amp = 1.;"
+                //"int iCount = 0;"
+                "for (int i = 0; i<iter; i++){"
+                "n+=amp*_msl_internal_perlin_1d_msl_(p, f);"
+                "f*=2.;"
+                "normK+=amp;"
+                "amp*=persistance;"
+                //"if (iCount == res) break;"
+                //    "iCount++;"
+                "}"
+                "float nf = n/normK;"
+                "return nf*nf*nf*nf;"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_vec2(), "_msl_internal_perlin_2_fade_2d_msl_",
+            {
+                motor::msl::type_t::as_vec2(),
+                "_msl_internal_perlin_2_fade_2d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "t" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "t" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "return t*t*t*(t*(t*6.0-15.0)+10.0);" },
+            {
+                "return t*t*t*(t*(t*6.0-15.0)+10.0);"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_perlin_2d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_perlin_2d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "P" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "P" }
+                }
+            },
             // fragmetns_t/strings_t
             {
                 R"(vec4 Pi = floor(P.xyxy) + vec4(0.0, 0.0, 1.0, 1.0);
@@ -758,29 +1048,49 @@ motor::core::types::bool_t buildin_by_opcode(
                     vec2 fade_xy = _msl_internal_perlin_2_fade_2d_msl_(Pf.xy);
                     vec2 n_x = mix(vec2(n00, n01), vec2(n10, n11), fade_xy.x);
                     float n_xy = mix(n_x.x, n_x.y, fade_xy.y);
-                    return 2.3 * n_xy;)" },
+                    return 2.3 * n_xy;)"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_vec4(), "_msl_int_taylor_inv_sqrt_4d_4d_msl_",
+            {
+                motor::msl::type_t::as_vec4(),
+                "_msl_int_taylor_inv_sqrt_4d_4d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec4(), "x" } } },
+                {
+                    { motor::msl::type_t::as_vec4(), "x" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "return 1.79284291400159 - 0.85373472095314 * x;" },
+            {
+                "return 1.79284291400159 - 0.85373472095314 * x;"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_vec3(), "_msl_internal_perlin_3d_fade_3d_msl_",
+            {
+                motor::msl::type_t::as_vec3(),
+                "_msl_internal_perlin_3d_fade_3d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec3(), "t" } } },
+                {
+                    { motor::msl::type_t::as_vec3(), "t" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "return t*t*t*(t*(t*6.0-15.0)+10.0);" },
+            {
+                "return t*t*t*(t*(t*6.0-15.0)+10.0);"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_perlin_3d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_perlin_3d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec3(), "P" } } },
+                {
+                    { motor::msl::type_t::as_vec3(), "P" }
+                }
+            },
             // fragmetns_t/strings_t
             {
                 R"(vec3 Pi0 = floor(P);
@@ -847,216 +1157,282 @@ motor::core::types::bool_t buildin_by_opcode(
                     vec4 n_z = mix(vec4(n000, n100, n010, n110), vec4(n001, n101, n011, n111), fade_xyz.z);
                     vec2 n_yz = mix(n_z.xy, n_z.zw, fade_xyz.y);
                     float n_xyz = mix(n_yz.x, n_yz.y, fade_xyz.x);
-                    return 2.2 * n_xyz;)" },
+                    return 2.2 * n_xyz;)"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_snoise_2d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_snoise_2d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "v" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "v" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "const vec4 C = vec4(0.211324865405187, 0.366025403784439,"
-              "-0.577350269189626, 0.024390243902439);"
-              "vec2 i  = floor(v + dot(v, C.yy) );"
-              "vec2 x0 = v -   i + dot(i, C.xx);"
-              "vec2 i1;"
-              "i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);"
-              "vec4 x12 = x0.xyxy + C.xxzz;"
-              "x12.xy -= i1;"
-              "i = mod(i, 289.0);"
-              "vec3 p = _msl_internal_perm_3_msl_( _msl_internal_perm_3_msl_( i.y + vec3(0.0, "
-              "i1.y, 1.0 ))"
-              "+ i.x + vec3(0.0, i1.x, 1.0 ));"
-              "vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy),"
-              "dot(x12.zw,x12.zw)), 0.0);"
-              "m = m*m ;"
-              "m = m*m ;"
-              "vec3 x = 2.0 * fract(p * C.www) - 1.0;"
-              "vec3 h = abs(x) - 0.5;"
-              "vec3 ox = floor(x + 0.5);"
-              "vec3 a0 = x - ox;"
-              "m *= 1.79284291400159 - 0.85373472095314 * ( a0*a0 + h*h );"
-              "vec3 g;"
-              "g.x  = a0.x  * x0.x  + h.x  * x0.y;"
-              "g.yz = a0.yz * x12.xz + h.yz * x12.yw;"
-              "return 130.0 * dot(m, g);" },
+            {
+                "const vec4 C = vec4(0.211324865405187, 0.366025403784439,"
+                        "-0.577350269189626, 0.024390243902439);"
+                "vec2 i  = floor(v + dot(v, C.yy) );"
+                "vec2 x0 = v -   i + dot(i, C.xx);"
+                "vec2 i1;"
+                "i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);"
+                "vec4 x12 = x0.xyxy + C.xxzz;"
+                "x12.xy -= i1;"
+                "i = mod(i, 289.0);"
+                "vec3 p = _msl_internal_perm_3_msl_( _msl_internal_perm_3_msl_( i.y + vec3(0.0, i1.y, 1.0 ))"
+                "+ i.x + vec3(0.0, i1.x, 1.0 ));"
+                "vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy),"
+                "dot(x12.zw,x12.zw)), 0.0);"
+                "m = m*m ;"
+                "m = m*m ;"
+                "vec3 x = 2.0 * fract(p * C.www) - 1.0;"
+                "vec3 h = abs(x) - 0.5;"
+                "vec3 ox = floor(x + 0.5);"
+                "vec3 a0 = x - ox;"
+                "m *= 1.79284291400159 - 0.85373472095314 * ( a0*a0 + h*h );"
+                "vec3 g;"
+                "g.x  = a0.x  * x0.x  + h.x  * x0.y;"
+                "g.yz = a0.yz * x12.xz + h.yz * x12.yw;"
+                "return 130.0 * dot(m, g);"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_snoise_3d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_snoise_3d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec3(), "v" } } },
+                {
+                    { motor::msl::type_t::as_vec3(), "v" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "const vec2  C = vec2(1.0/6.0, 1.0/3.0) ;"
-              "const vec4  D = vec4(0.0, 0.5, 1.0, 2.0);"
+            {
+                "const vec2  C = vec2(1.0/6.0, 1.0/3.0) ;"
+                "const vec4  D = vec4(0.0, 0.5, 1.0, 2.0);"
 
-              "vec3 i  = floor(v + dot(v, C.yyy) );"
-              "vec3 x0 =   v - i + dot(i, C.xxx) ;"
 
-              "vec3 g = step(x0.yzx, x0.xyz);"
-              "vec3 l = 1.0 - g;"
-              "vec3 i1 = min( g.xyz, l.zxy );"
-              "vec3 i2 = max( g.xyz, l.zxy );"
+                "vec3 i  = floor(v + dot(v, C.yyy) );"
+                "vec3 x0 =   v - i + dot(i, C.xxx) ;"
 
-              "vec3 x1 = x0 - i1 + 1.0 * C.xxx;"
-              "vec3 x2 = x0 - i2 + 2.0 * C.xxx;"
-              "vec3 x3 = x0 - 1. + 3.0 * C.xxx;"
 
-              "i = mod(i, 289.0 ); "
-              "vec4 p = _msl_internal_perm_4_msl_( _msl_internal_perm_4_msl_( "
-              "_msl_internal_perm_4_msl_( "
-              "i.z + vec4(0.0, i1.z, i2.z, 1.0 ))"
-              "+ i.y + vec4(0.0, i1.y, i2.y, 1.0 )) "
-              "+ i.x + vec4(0.0, i1.x, i2.x, 1.0 ));"
+                "vec3 g = step(x0.yzx, x0.xyz);"
+                "vec3 l = 1.0 - g;"
+                "vec3 i1 = min( g.xyz, l.zxy );"
+                "vec3 i2 = max( g.xyz, l.zxy );"
 
-              "float n_ = 1.0/7.0; "
-              "vec3  ns = n_ * D.wyz - D.xzx;"
 
-              "vec4 j = p - 49.0 * floor(p * ns.z *ns.z);  "
+                "vec3 x1 = x0 - i1 + 1.0 * C.xxx;"
+                "vec3 x2 = x0 - i2 + 2.0 * C.xxx;"
+                "vec3 x3 = x0 - 1. + 3.0 * C.xxx;"
 
-              "vec4 x_ = floor(j * ns.z);"
-              "vec4 y_ = floor(j - 7.0 * x_ );   "
 
-              "vec4 x = x_ *ns.x + ns.yyyy;"
-              "vec4 y = y_ *ns.x + ns.yyyy;"
-              "vec4 h = 1.0 - abs(x) - abs(y);"
+                "i = mod(i, 289.0 ); "
+                "vec4 p = _msl_internal_perm_4_msl_( _msl_internal_perm_4_msl_( _msl_internal_perm_4_msl_( "
+                            "i.z + vec4(0.0, i1.z, i2.z, 1.0 ))"
+                        "+ i.y + vec4(0.0, i1.y, i2.y, 1.0 )) "
+                        "+ i.x + vec4(0.0, i1.x, i2.x, 1.0 ));"
 
-              "vec4 b0 = vec4( x.xy, y.xy );"
-              "vec4 b1 = vec4( x.zw, y.zw );"
 
-              "vec4 s0 = floor(b0)*2.0 + 1.0;"
-              "vec4 s1 = floor(b1)*2.0 + 1.0;"
-              "vec4 sh = -step(h, vec4(0.0));"
+                "float n_ = 1.0/7.0; "
+                "vec3  ns = n_ * D.wyz - D.xzx;"
 
-              "vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy ;"
-              "vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww ;"
+                "vec4 j = p - 49.0 * floor(p * ns.z *ns.z);  "
 
-              "vec3 p0 = vec3(a0.xy,h.x);"
-              "vec3 p1 = vec3(a0.zw,h.y);"
-              "vec3 p2 = vec3(a1.xy,h.z);"
-              "vec3 p3 = vec3(a1.zw,h.w);"
+                "vec4 x_ = floor(j * ns.z);"
+                "vec4 y_ = floor(j - 7.0 * x_ );   "
 
-              "vec4 norm = _msl_int_taylor_inv_sqrt_4d_4d_msl_(vec4(dot(p0,p0), dot(p1,p1), "
-              "dot(p2, p2), dot(p3,p3)));"
-              "p0 *= norm.x;"
-              "p1 *= norm.y;"
-              "p2 *= norm.z;"
-              "p3 *= norm.w;"
+                "vec4 x = x_ *ns.x + ns.yyyy;"
+                "vec4 y = y_ *ns.x + ns.yyyy;"
+                "vec4 h = 1.0 - abs(x) - abs(y);"
 
-              "vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);"
-              "m = m * m;"
-              "return 42.0 * dot( m*m, vec4( dot(p0,x0), dot(p1,x1), "
-              "dot(p2,x2), dot(p3,x3) ) );" },
+                "vec4 b0 = vec4( x.xy, y.xy );"
+                "vec4 b1 = vec4( x.zw, y.zw );"
+
+                "vec4 s0 = floor(b0)*2.0 + 1.0;"
+                "vec4 s1 = floor(b1)*2.0 + 1.0;"
+                "vec4 sh = -step(h, vec4(0.0));"
+
+                "vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy ;"
+                "vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww ;"
+
+                "vec3 p0 = vec3(a0.xy,h.x);"
+                "vec3 p1 = vec3(a0.zw,h.y);"
+                "vec3 p2 = vec3(a1.xy,h.z);"
+                "vec3 p3 = vec3(a1.zw,h.w);"
+
+
+                "vec4 norm = _msl_int_taylor_inv_sqrt_4d_4d_msl_(vec4(dot(p0,p0), dot(p1,p1), dot(p2, p2), dot(p3,p3)));"
+                "p0 *= norm.x;"
+                "p1 *= norm.y;"
+                "p2 *= norm.z;"
+                "p3 *= norm.w;"
+
+
+                "vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);"
+                "m = m * m;"
+                "return 42.0 * dot( m*m, vec4( dot(p0,x0), dot(p1,x1), "
+                                            "dot(p2,x2), dot(p3,x3) ) );"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_vec3(), "_msl_int_hash_3_msl_",
+            {
+                motor::msl::type_t::as_vec3(),
+                "_msl_int_hash_3_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "p" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "p" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "vec3 q = vec3( dot(p,vec2(127.1,311.7)), "
-              "dot(p,vec2(269.5,183.3)), "
-              "dot(p,vec2(419.2,371.9)) );"
-              "return fract(sin(q)*43758.5453);"
+            {
+                "vec3 q = vec3( dot(p,vec2(127.1,311.7)), "
+                    "dot(p,vec2(269.5,183.3)), "
+                    "dot(p,vec2(419.2,371.9)) );"
+                "return fract(sin(q)*43758.5453);"
 
             },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_iqnoise_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_iqnoise_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "x" }, { motor::msl::type_t::as_float(), "u" },
-                    { motor::msl::type_t::as_float(), "v" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "x" },
+                    { motor::msl::type_t::as_float(), "u" },
+                    { motor::msl::type_t::as_float(), "v" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "vec2 p = floor(x);"
-              "vec2 f = fract(x);"
+            {
+                "vec2 p = floor(x);"
+                "vec2 f = fract(x);"
 
-              "float k = 1.0+63.0*pow(1.0-v,4.0);"
+                "float k = 1.0+63.0*pow(1.0-v,4.0);"
 
-              "float va = 0.0;"
-              "float wt = 0.0;"
-              "for( int j=-2; j<=2; j++ )"
-              "for( int i=-2; i<=2; i++ )"
-              "{"
-              "vec2 g = vec2( float(i),float(j) );"
-              "vec3 o = _msl_int_hash_3_msl_( p + g )*vec3(u,u,1.0);"
-              "vec2 r = g - f + o.xy;"
-              "float d = dot(r,r);"
-              "float ww = pow( 1.0-smoothstep(0.0,1.414,sqrt(d)), k );"
-              "va += o.z*ww;"
-              "wt += ww;"
-              "}"
-              "return va/wt;"
+                "float va = 0.0;"
+                "float wt = 0.0;"
+                "for( int j=-2; j<=2; j++ )"
+                "for( int i=-2; i<=2; i++ )"
+                "{"
+                    "vec2 g = vec2( float(i),float(j) );"
+                    "vec3 o = _msl_int_hash_3_msl_( p + g )*vec3(u,u,1.0);"
+                    "vec2 r = g - f + o.xy;"
+                    "float d = dot(r,r);"
+                    "float ww = pow( 1.0-smoothstep(0.0,1.414,sqrt(d)), k );"
+                    "va += o.z*ww;"
+                    "wt += ww;"
+                "}"
+                "return va/wt;"
 
             },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_fbm_1d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_fbm_1d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_float(), "x" },
-                    { motor::msl::type_t::as_int(), "oct" } } },
+                {
+                    { motor::msl::type_t::as_float(), "x" },
+                    { motor::msl::type_t::as_int(), "oct" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "float v = 0.0;"
-              "float a = 0.5;"
-              "float shift = float(100);"
-              "for (int i = 0; i < oct; ++i) {"
-              "v += a * _msl_bi_noise_1_msl_(x);"
-              "x = x * 2.0 + shift;"
-              "a *= 0.5;"
-              "}"
-              "return v;" },
+            {
+                "float v = 0.0;"
+                "float a = 0.5;"
+                "float shift = float(100);"
+                "for (int i = 0; i < oct; ++i) {"
+                    "v += a * _msl_bi_noise_1_msl_(x);"
+                    "x = x * 2.0 + shift;"
+                    "a *= 0.5;"
+                "}"
+                "return v;"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_fbm_1d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_fbm_1d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec2(), "x" },
-                    { motor::msl::type_t::as_int(), "oct" } } },
+                {
+                    { motor::msl::type_t::as_vec2(), "x" },
+                    { motor::msl::type_t::as_int(), "oct" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "float v = 0.0;"
-              "float a = 0.5;"
-              "vec2 shift = vec2(100);"
+            {
+                "float v = 0.0;"
+                "float a = 0.5;"
+                "vec2 shift = vec2(100);"
 
-              //"mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.50));"
-              "for (int i = 0; i < oct; ++i) {"
-              "v += a * _msl_bi_noise_1_msl_(x);"
-              "x = /*rot */ x * 2.0 + shift;"
-              "a *= 0.5;"
-              "}"
-              "return v;" },
+                //"mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.50));"
+                "for (int i = 0; i < oct; ++i) {"
+                    "v += a * _msl_bi_noise_1_msl_(x);"
+                    "x = /*rot */ x * 2.0 + shift;"
+                    "a *= 0.5;"
+                "}"
+                "return v;"
+            },
         },
         {
             // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "_msl_bi_fbm_1d_msl_",
+            {
+                motor::msl::type_t::as_float(),
+                "_msl_bi_fbm_1d_msl_",
                 // motor::msl::signature_t::args_t
-                { { motor::msl::type_t::as_vec3(), "x" },
-                    { motor::msl::type_t::as_int(), "oct" } } },
+                {
+                    { motor::msl::type_t::as_vec3(), "x" },
+                    { motor::msl::type_t::as_int(), "oct" }
+                }
+            },
             // fragmetns_t/strings_t
-            { "float v = 0.0;"
-              "float a = 0.5;"
-              "vec3 shift = vec3(100);"
-              "for (int i = 0; i < oct; ++i) {"
-              "v += a * _msl_bi_noise_1_msl_(x);"
-              "x = x * 2.0 + shift;"
-              "a *= 0.5;"
-              "}"
-              "return v;" },
+            {
+                "float v = 0.0;"
+                "float a = 0.5;"
+                "vec3 shift = vec3(100);"
+                "for (int i = 0; i < oct; ++i) {"
+                    "v += a * _msl_bi_noise_1_msl_(x);"
+                    "x = x * 2.0 + shift;"
+                    "a *= 0.5;"
+                "}"
+                "return v;"
+            },
         },
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_float(), "__msl_bi_linear_depth__",
-                { { motor::msl::type_t::as_float(), "depth" },
-                    { motor::msl::type_t::as_float(), "near" },
-                    { motor::msl::type_t::as_float(), "far" } } },
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_float(), "__msl_bi_linear_depth__",
+                { { motor::msl::type_t::as_float(), "depth" }, { motor::msl::type_t::as_float(), "near" }, { motor::msl::type_t::as_float(), "far" } }
+            },
             // fragments/strings_t
-            { "float z = depth * 2.0 - 1.0;",
-                "float view_z = (near * far) / (far - z * (far - near));", "return view_z;" } },
-        { // motor::msl::signature_t
-            { motor::msl::type_t::as_vec3(), "__msl_bi_ndc_coords__",
-                { { motor::msl::type_t::as_vec4(), "ndc_w" } } },
+            {
+                "float z = depth * 2.0 - 1.0;",
+                "float view_z = (near * far) / (far - z * (far - near));",
+                "return view_z;"
+            }
+        },
+        {
+            // motor::msl::signature_t
+            {
+                motor::msl::type_t::as_vec3(), "__msl_bi_ndc_coords__",
+                { { motor::msl::type_t::as_vec4(), "ndc_w" } }
+            },
             // fragments/strings_t
-            { "vec3 ndc = ndc_w.xyz / ndc_w.w ;"
-              "return vec3( ndc.xyz * 0.5 + 0.5 ) ;" } } };
+            {
+                "vec3 ndc = ndc_w.xyz / ndc_w.w ;"
+                "return vec3( ndc.xyz * 0.5 + 0.5 ) ;"
+            }
+        }
+    } ;
+    // clang-format on
 
     if( bit == motor::msl::buildin_type::rand_1d )
     {
@@ -1281,7 +1657,7 @@ motor::string_t glsl4_generator::replace_types(
         p1 = code.find_first_of( ' ', p0 );
     }
 
-    return std::move( code );
+    return code;
 }
 
 //******************************************************************************************************************************************
@@ -1369,28 +1745,12 @@ motor::msl::generated_code_t::shaders_t glsl4_generator::generate(
         }
     }
 
-    // replace buildins
+    // Shader lines are expanded once, when writing the stage.
+    for( auto & fragment : genable.frags )
     {
-        for( auto & s : genable.config.shaders )
+        for( auto & line : fragment.fragments )
         {
-            for( auto & c : s.codes )
-            {
-                for( auto & l : c.lines )
-                {
-                    l = this_file_glsl4::replace_buildin_symbols( std::move( l ) );
-                }
-            }
-        }
-
-        for( auto & frg : genable.frags )
-        {
-            for( auto & f : frg.fragments )
-            {
-                // for( auto& l : c.lines )
-                {
-                    f = this_file_glsl4::replace_buildin_symbols( std::move( f ) );
-                }
-            }
+            line = this_file_glsl4::replace_buildin_symbols( std::move( line ) );
         }
     }
 
@@ -1515,7 +1875,7 @@ motor::msl::generated_code_t::shaders_t glsl4_generator::generate(
         ret.emplace_back( std::move( shd ) );
     }
 
-    return std::move( ret );
+    return ret;
 }
 
 //******************************************************************************************************************************************
@@ -1643,10 +2003,9 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
             // make body
             {
                 text << "{" << std::endl;
-                for( auto l : f.fragments )
+                for( auto const & line : f.fragments )
                 {
-                    // l = this_t::replace_buildin_symbols( std::move( l ) ) ;
-                    text << this_t::replace_types( type, l ) << std::endl;
+                    text << this_t::replace_types( type, line ) << std::endl;
                 }
                 text << "}" << std::endl;
             }
@@ -1844,17 +2203,17 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         text << "// The shader // " << std::endl;
         for( auto const & c : shd_.codes )
         {
-            for( auto l : c.lines )
+            for( auto const & line : c.lines )
             {
-                l = this_file_glsl4::replace_buildin_symbols( std::move( l ) );
-                text << this_t::replace_types( type, l ) << std::endl;
+                auto source = this_file_glsl4::replace_buildin_symbols( motor::string_t( line ) );
+                text << this_t::replace_types( type, std::move( source ) ) << std::endl;
             }
         }
     }
 
     // 6. post over the code and replace all dependencies and in/out
     {
-        auto shd = text.str();
+        auto shd = std::move( text ).str();
 
         // variable dependencies
         {
@@ -1999,7 +2358,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
                     std::regex rex( "out\\." + v.old_name );
                     shd = std::regex_replace( shd, rex, iblock_name + v.new_name );
                 }
-                else
+                else if( v.old_name != v.new_name )
                 {
                     std::regex rex( v.old_name );
                     shd = std::regex_replace( shd, rex, v.new_name );
@@ -2027,12 +2386,12 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         }
 #endif
 
-        code.shader = shd;
+        code.shader = std::move( shd );
     }
 
     code.api = type;
 
     // motor::log::global_t::status(code.shader) ;
     // ret.emplace_back( std::move( code ) ) ;
-    return std::move( code );
+    return code;
 }
