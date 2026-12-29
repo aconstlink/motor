@@ -9,6 +9,7 @@
 #include "../parser_structs.hpp"
 
 #include <string_view>
+#include <type_traits>
 
 namespace motor
 {
@@ -123,9 +124,10 @@ struct builtin_rule
     motor::string_t ( *repl )( motor::vector< motor::string_t > const & );
 };
 
-// ESSL3 still supplies its owning repl_syms_t.
-template < typename Rules >
-static motor::string_t perform_repl( motor::string_t s, Rules const & repls ) noexcept
+// Accept both fixed built-in tables and caller-provided rules.
+template < typename Rules, typename Prepare = std::nullptr_t >
+static motor::string_t perform_repl(
+    motor::string_t s, Rules const & repls, Prepare const & prepare = nullptr ) noexcept
 {
     if( s.empty() ) return s;
 
@@ -163,6 +165,7 @@ static motor::string_t perform_repl( motor::string_t s, Rules const & repls ) no
                     --level;
                 if( level == size_t( -1 ) ) break;
             }
+            if constexpr( !std::is_same_v< Prepare, std::nullptr_t > ) prepare( repl.what, args );
             p0 = s.replace( p0, ( --beg ) - p0, repl.repl( args ) ).find( repl.what, p0 );
         }
     }

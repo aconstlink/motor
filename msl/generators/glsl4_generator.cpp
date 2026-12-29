@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "glsl4_generator.h"
-#include "shader_writer.hpp"
+#include "stage_generation.hpp"
 
 #include <motor/log/global.h>
 
@@ -13,7 +13,8 @@ using namespace motor::msl::glsl;
 namespace this_file_glsl4
 {
 //*******************************************************************************************************
-motor::string_t replace_buildin_symbols( motor::string_rref_t code ) noexcept
+motor::string_t replace_buildin_symbols( motor::string_rref_t code,
+    motor::msl::post_parse::config_t::shader_cptr_t const es_stage = nullptr ) noexcept
 {
     if( code.find( ':' ) == motor::string_t::npos ) return std::move( code );
 
@@ -700,6 +701,13 @@ motor::string_t replace_buildin_symbols( motor::string_rref_t code ) noexcept
     } ;
     // clang-format on
 
+    if( es_stage && ( code.find( ":texture_dims:" ) != motor::string_t::npos ||
+                        code.find( "__int__" ) != motor::string_t::npos ) )
+    {
+        return motor::msl::perform_repl( std::move( code ), repls,
+            [ es_stage ]( std::string_view const op, auto & args )
+        { motor::msl::detail::promote_es_operands( *es_stage, op, args ); } );
+    }
     return motor::msl::perform_repl( std::move( code ), repls );
 }
 
@@ -744,8 +752,9 @@ static size_t as_number( api_build_in_types const i ) noexcept
 }
 
 //*******************************************************************************************************
-motor::core::types::bool_t buildin_by_opcode(
-    motor::msl::buildin_type const bit, motor::msl::api_specific_buildins_t & ret ) noexcept
+static motor::core::types::void_t buildin_by_opcode(
+    motor::msl::detail::builtin_types const & requested,
+    motor::msl::api_specific_buildins_t & ret ) noexcept
 {
     // clang-format off
     motor::msl::api_specific_buildins_t const api_buildins =
@@ -1434,108 +1443,100 @@ motor::core::types::bool_t buildin_by_opcode(
     } ;
     // clang-format on
 
-    if( bit == motor::msl::buildin_type::rand_1d )
+    for( auto const bit : requested )
     {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_3 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_4 ) ] );
+        if( bit == motor::msl::buildin_type::rand_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_3 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_4 ) ] );
+        }
 
-        return true;
+        else if( bit == motor::msl::buildin_type::noise_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::perlin_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_pnoise_1d_2_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_1d_2_1 ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::perlin_2d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin_2d_fade_2d ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_2d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::perlin_3d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin_3d_fade_3d ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_3d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::snoise_2d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_3d_3 ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_2d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::snoise_3d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_3d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::iqnoise )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_hash3 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::iqnoise ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::fbm_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_3 ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::linear_depth )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::linear_depth ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::ndc_coords )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::ndc_coords ) ] );
+        }
     }
-
-    else if( bit == motor::msl::buildin_type::noise_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::perlin_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_pnoise_1d_2_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_1d_2_1 ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::perlin_2d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perlin_2d_fade_2d ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_2d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::perlin_3d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back(
-            api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perlin_3d_fade_3d ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_3d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::snoise_2d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_3d_3 ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_2d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::snoise_3d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back(
-            api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_3d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::iqnoise )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_hash3 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::iqnoise ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::fbm_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_3 ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::linear_depth )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::linear_depth ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::ndc_coords )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::ndc_coords ) ] );
-        return true;
-    }
-    return false;
 }
 } // namespace this_file_glsl4
 
@@ -1547,7 +1548,7 @@ typedef std::pair< motor::msl::type_t, char const * const > mapping_t;
 static mapping_t map_variable_type(
     motor::msl::api_type const apit, motor::msl::type_cref_t type ) noexcept
 {
-    if( apit == motor::msl::api_type::gl4 )
+    if( apit == motor::msl::api_type::gl4 || apit == motor::msl::api_type::es3 )
     {
         static mapping_t const __mappings[] = { mapping_t( motor::msl::type_t(), "unknown" ),
             mapping_t( motor::msl::type_t::as_void(), "void" ),
@@ -1557,9 +1558,9 @@ static mapping_t map_variable_type(
             mapping_t( motor::msl::type_t::as_vec3( motor::msl::type_base::tint ), "ivec3" ),
             mapping_t( motor::msl::type_t::as_vec4( motor::msl::type_base::tint ), "ivec4" ),
             mapping_t( motor::msl::type_t::as_uint(), "uint" ),
-            mapping_t( motor::msl::type_t::as_vec2( motor::msl::type_base::tint ), "uvec2" ),
-            mapping_t( motor::msl::type_t::as_vec3( motor::msl::type_base::tint ), "uvec3" ),
-            mapping_t( motor::msl::type_t::as_vec4( motor::msl::type_base::tint ), "uvec4" ),
+            mapping_t( motor::msl::type_t::as_vec2( motor::msl::type_base::tuint ), "uvec2" ),
+            mapping_t( motor::msl::type_t::as_vec3( motor::msl::type_base::tuint ), "uvec3" ),
+            mapping_t( motor::msl::type_t::as_vec4( motor::msl::type_base::tuint ), "uvec4" ),
             mapping_t( motor::msl::type_t::as_float(), "float" ),
             mapping_t( motor::msl::type_t::as_vec2(), "vec2" ),
             mapping_t( motor::msl::type_t::as_vec3(), "vec3" ),
@@ -1673,200 +1674,47 @@ motor::string_t glsl4_generator::determine_output_interface_block_name(
 }
 
 //******************************************************************************************************************************************
-motor::msl::generated_code_t::shaders_t glsl4_generator::generate(
-    motor::msl::generatable_cref_t genable_,
-    motor::msl::variable_mappings_cref_t var_map_ ) noexcept
+motor::msl::generated_code_t::shaders_t motor::msl::detail::generate_glsl(
+    generatable_cref_t input, variable_mappings_cref_t mappings, api_type const api ) noexcept
 {
-    motor::msl::variable_mappings_t var_map = var_map_;
-    motor::msl::generatable_t genable = genable_;
-
-    // start renaming internal variables
+    auto variables = split_inout( mappings );
+    for( auto & v : variables )
     {
-        for( auto & var : var_map )
+        switch( v.binding )
         {
-            if( var.binding == motor::msl::binding::vertex_id )
-            {
-                var.new_name = "gl_VertexID";
-            }
-            else if( var.binding == motor::msl::binding::primitive_id )
-            {
-                if( var.st == motor::msl::shader_type::geometry_shader )
-                    var.new_name = "gl_PrimitiveIDIn";
-                else
-                    var.new_name = "gl_PrimitiveID";
-            }
-            else if( var.binding == motor::msl::binding::instance_id )
-            {
-                var.new_name = "gl_InstanceID";
-            }
-            else if( var.st == motor::msl::shader_type::pixel_shader &&
-                     var.binding == motor::msl::binding::depth )
-            {
-                var.new_name = "gl_FragDepth";
-            }
-            else if( var.st == motor::msl::shader_type::pixel_shader &&
-                     var.binding == motor::msl::binding::position )
-            {
-                var.new_name = "gl_FragCoord";
-            }
+        case binding::vertex_id:
+            v.new_name = "gl_VertexID";
+            break;
+        case binding::primitive_id:
+            v.new_name =
+                v.st == shader_type::geometry_shader ? "gl_PrimitiveIDIn" : "gl_PrimitiveID";
+            break;
+        case binding::instance_id:
+            v.new_name = "gl_InstanceID";
+            break;
+        case binding::depth:
+            if( v.st == shader_type::pixel_shader ) v.new_name = "gl_FragDepth";
+            break;
+        case binding::position:
+            if( v.st == shader_type::pixel_shader ) v.new_name = "gl_FragCoord";
+            break;
+        default:
+            break;
         }
     }
 
-    // exchange inout with in and out variables
-    {
-        auto iter = var_map.begin();
-        while( iter != var_map.end() )
-        {
-            if( iter->fq == motor::msl::flow_qualifier::inout )
-            {
-                motor::msl::variable_mappings_t::value_type v = *iter;
-                {
-                    v.fq = motor::msl::flow_qualifier::in;
-                    *iter = v;
-                }
-                {
-                    v.fq = motor::msl::flow_qualifier::out;
-                    iter = var_map.insert( iter, v ) + 1;
-                }
-            }
-            ++iter;
-        }
-    }
-
-    // Shader lines are expanded once, when writing the stage.
-    for( auto & fragment : genable.frags )
-    {
-        for( auto & line : fragment.fragments )
-        {
-            line = this_file_glsl4::replace_buildin_symbols( std::move( line ) );
-        }
-    }
-
-    // inject composite buildins
-    {
-        size_t accum = 0;
-
-        // accumulate number of entries
-        {
-            for( auto & s : genable.config.shaders )
-            {
-                for( auto & c : s.codes )
-                {
-                    accum += c.buildins.size();
-                }
-            }
-            for( auto & frg : genable.frags )
-            {
-                accum += frg.buildins.size();
-            }
-        }
-
-        motor::msl::post_parse::used_buildins_t tmp;
-        tmp.reserve( accum + 10 );
-
-        // fill build-ins that need to be processed
-        // in the 1st pass.
-        {
-            for( auto & s : genable.config.shaders )
-            {
-                for( auto & c : s.codes )
-                {
-                    for( auto & ubi : c.buildins )
-                    {
-                        if( std::find_if( tmp.begin(), tmp.end(), [ & ]( decltype( ubi ) const & d )
-                        { return d.bi.t == ubi.bi.t; } ) != tmp.end() )
-                            continue;
-
-                        tmp.emplace_back( ubi );
-                    }
-                }
-            }
-
-            for( auto & frg : genable.frags )
-            {
-                for( auto & ubi : frg.buildins )
-                {
-                    if( std::find_if( tmp.begin(), tmp.end(), [ & ]( decltype( ubi ) const & d )
-                    { return d.bi.t == ubi.bi.t; } ) != tmp.end() )
-                        continue;
-
-                    tmp.emplace_back( ubi );
-                }
-            }
-        }
-
-        motor::msl::api_specific_buildins_t buildins_;
-        buildins_.reserve( 10 );
-
-        for( auto iter = tmp.begin(); iter != tmp.end(); ++iter )
-        {
-            auto & ubi = *iter;
-
-            motor::msl::buildin_type test_bi = ubi.bi.t;
-
-            if( !this_file_glsl4::buildin_by_opcode( test_bi, buildins_ ) ) continue;
-
-            // need further testing for build-ins using build-ins!
-            for( auto const & new_apibi : buildins_ )
-            {
-                if( std::find_if( genable.frags.begin(), genable.frags.end(),
-                        [ & ]( motor::msl::post_parse::library::fragment_in_t d )
-                { return d.sig == new_apibi.sig; } ) == genable.frags.end() )
-                {
-                    genable.frags.emplace_back(
-                        motor::msl::post_parse::library_t::fragment_t( { // motor::msl::signature_t
-                            new_apibi.sig, new_apibi.fragments,
-                            // motor::msl::post_parse::used_buildins_t (biuld_ins)
-                            {},
-                            // dependency symbols (deps)
-                            {},
-                            // sym_long
-                            motor::msl::symbol_t( new_apibi.sig.name ) } ) );
-                }
-            }
-            buildins_.clear();
-        }
-    }
-
-    motor::msl::generated_code_t::shaders_t ret;
-
-    for( auto const & s : genable.config.shaders )
-    {
-        motor::msl::shader_type const s_type = s.type;
-
-        motor::msl::generated_code_t::shader_t shd;
-
-        for( auto & var : var_map )
-        {
-            if( var.st != s_type ) continue;
-
-            motor::msl::generated_code_t::variable_t v;
-            v.binding = var.binding;
-            v.fq = var.fq;
-            v.name = var.new_name;
-            shd.variables.emplace_back( std::move( v ) );
-        }
-
-        // generate the code
-        {
-            if( s_type == motor::msl::shader_type::unknown )
-            {
-                motor::log::global_t::warning( "[glsl generator] : unknown shader type" );
-                continue;
-            }
-            shd.type = s_type;
-
-            shd.codes.emplace_back(
-                this_t::generate( genable, s, var_map, motor::msl::api_type::gl4 ) );
-        }
-
-        ret.emplace_back( std::move( shd ) );
-    }
-
-    return ret;
+    glsl::glsl4_generator_t generator;
+    return generate_stages( generator, api, input, variables, []( motor::string_rref_t line ) {
+        return this_file_glsl4::replace_buildin_symbols( std::move( line ) );
+    }, this_file_glsl4::buildin_by_opcode );
 }
 
-//******************************************************************************************************************************************
+motor::msl::generated_code_t::shaders_t glsl4_generator::generate(
+    motor::msl::generatable_cref_t input, motor::msl::variable_mappings_cref_t mappings ) noexcept
+{
+    return motor::msl::detail::generate_glsl( input, mappings, motor::msl::api_type::gl4 );
+}
+
 motor::msl::generated_code_t::code_t glsl4_generator::generate(
     motor::msl::generatable_cref_t genable, motor::msl::post_parse::config_t::shader_cref_t shd_,
     motor::msl::variable_mappings_cref_t var_mappings, motor::msl::api_type const type ) noexcept
@@ -1879,18 +1727,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
     writer.dependencies(
         genable, shd_, []( motor::string_in_t value ) -> motor::string_in_t { return value; } );
 
-    motor::msl::shader_type_array_t shader_types;
-
-    // getting all involved shader types so interface
-    // blocks can be formed later on.
-    {
-        for( auto & i : shader_types ) i = motor::msl::shader_type::unknown;
-
-        size_t i = 0;
-        for( auto const & shd : genable.config.shaders ) shader_types[ i++ ] = shd.type;
-        motor::msl::sort_shader_type_array( shader_types );
-    }
-
+    auto const shader_types = motor::msl::detail::stage_order( genable );
     motor::msl::shader_type const sht_cur = shd_.type;
     motor::msl::shader_type const sht_before =
         motor::msl::shader_type_before( shd_.type, shader_types );
@@ -1903,10 +1740,27 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
     bool_t const using_transform_feedback = sht_cur != motor::msl::shader_type::pixel_shader &&
                                             sht_after == motor::msl::shader_type::unknown;
 
-    // 1. glsl stuff at the front
+    bool_t const es = type == motor::msl::api_type::es3;
+    bool_t const es32 = es && motor::msl::detail::requires_es32( genable );
+    bool_t const blocks = !es || es32;
+    bool_t const input_block = blocks && sht_cur != motor::msl::shader_type::vertex_shader;
+    bool_t const output_block = blocks && sht_cur != motor::msl::shader_type::pixel_shader;
+    auto const flat = [ es ]( motor::msl::type_cref_t t )
+    {
+        return es &&
+               ( t.base == motor::msl::type_base::tint || t.base == motor::msl::type_base::tuint );
+    };
+
     {
         switch( type )
         {
+        case motor::msl::api_type::es3:
+            text << ( es32 ? "#version 320 es\n" : "#version 300 es\n" );
+            text << "precision highp float;\nprecision highp int;\n"
+                 << "precision highp sampler2D;\nprecision highp sampler2DArray;\n";
+            if( es32 ) text << "precision highp samplerBuffer;\n";
+            text << '\n';
+            break;
         case motor::msl::api_type::gl4:
             text << "#version 400 core" << " // " << genable.config.name << std::endl << std::endl;
             break;
@@ -1955,56 +1809,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         text << std::endl;
     }
 
-    // 2. make prototypes declarations from function signatures
-    // the prototype help with not having to sort funk definitions
-    {
-        text << "// Declarations // " << std::endl;
-        for( auto const & f : genable.frags )
-        {
-            text << this_file::map_variable_type_to_string( type, f.sig.return_type ) << " ";
-            text << f.sym_long.expand( "_" ) << " ( ";
-            for( auto const & a : f.sig.args )
-            {
-                text << this_file::map_variable_type_to_string( type, a.type ) + ", ";
-            }
-
-            text.seekp( -2, std::ios_base::end );
-            text << " ) ; " << std::endl;
-        }
-        text << std::endl;
-    }
-
-    // 3. make all functions with replaced symbols
-    {
-        text << "// Definitions // " << std::endl;
-        for( auto const & f : genable.frags )
-        {
-            // make signature
-            {
-                text << this_file::map_variable_type_to_string( type, f.sig.return_type ) << " ";
-                text << f.sym_long.expand( "_" ) << " ( ";
-                for( auto const & a : f.sig.args )
-                {
-                    text << this_file::map_variable_type_to_string( type, a.type ) + " " + a.name +
-                                ", ";
-                }
-                text.seekp( -2, std::ios_base::end );
-                text << " )" << std::endl;
-            }
-
-            // make body
-            {
-                text << "{" << std::endl;
-                auto const source = motor::msl::detail::make_document( f.fragments );
-                for( size_t i = 0; i < source.get_num_lines(); ++i )
-                {
-                    text << writer.write( source.get_line( i ) ) << std::endl;
-                }
-                text << "}" << std::endl;
-            }
-        }
-        text << std::endl;
-    }
+    motor::msl::detail::write_functions( text, genable, writer, false );
 
     // 4. make all glsl uniforms from shader variables
     {
@@ -2052,8 +1857,9 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
                         }
                     }
 
-                    // no intput interface block in the vertex shader
-                    if( sht_cur == motor::msl::shader_type::vertex_shader ) local_text += "in";
+                    if( sht_cur != motor::msl::shader_type::vertex_shader && flat( v.type ) )
+                        local_text += "flat ";
+                    if( !input_block ) local_text += "in";
 
                     local_text += " " + type_ + " " + name + " ; \n";
                 }
@@ -2061,8 +1867,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
                 // interface block can not be empty
                 if( !local_text.empty() )
                 {
-                    // no intput interface block in the vertex shader
-                    if( sht_cur != motor::msl::shader_type::vertex_shader )
+                    if( input_block )
                     {
                         text << "in "
                              << this_t::determine_input_interface_block_name( sht_cur, sht_before )
@@ -2072,8 +1877,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
 
                     text << local_text;
 
-                    // no intput interface block in the vertex shader
-                    if( sht_cur != motor::msl::shader_type::vertex_shader )
+                    if( input_block )
                     {
                         text << "} stage_in"
                              << ( sht_cur == motor::msl::shader_type::geometry_shader ? "[] "
@@ -2128,14 +1932,16 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
                         layloc = "layout( location = " + motor::to_string( layloc_id++ ) + " ) ";
                     }
 
-                    local_text += layloc + "out " + type_ + " " + name + " ; \n";
+                    if( sht_cur != motor::msl::shader_type::pixel_shader && flat( v.type ) )
+                        local_text += "flat ";
+                    if( !es || !output_block ) local_text += layloc + "out ";
+                    local_text += type_ + " " + name + " ; \n";
                 }
 
                 // interface block can not be empty
                 if( !local_text.empty() )
                 {
-                    // no output interface block in the fragment shader
-                    if( sht_cur != motor::msl::shader_type::pixel_shader )
+                    if( output_block )
                     {
                         text << "out "
                              << this_t::determine_output_interface_block_name( sht_cur, sht_after )
@@ -2147,8 +1953,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
                         text << local_text;
                     }
 
-                    // no output interface block in the fragment shader
-                    if( sht_cur != motor::msl::shader_type::pixel_shader )
+                    if( output_block )
                     {
                         text << "} stage_out ;" << std::endl << std::endl;
                     }
@@ -2219,6 +2024,8 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
         {
             if( sht_cur == motor::msl::shader_type::vertex_shader )
                 writer.map_field( v.fq, v.old_name, "", v.new_name );
+            else if( !position && !input_block )
+                writer.map_field( v.fq, v.old_name, "", v.new_name );
             else if( !position )
                 writer.map_field( v.fq, v.old_name, "stage_in", "." + v.new_name );
             else if( sht_cur == motor::msl::shader_type::pixel_shader )
@@ -2233,7 +2040,7 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
             if( position && !using_transform_feedback )
                 writer.map_field(
                     v.fq, v.old_name, "", "(gl_Position" + swizzle( v.t.struc ) + ")" );
-            else if( sht_cur == motor::msl::shader_type::pixel_shader )
+            else if( !output_block )
                 writer.map_field( v.fq, v.old_name, "", v.new_name );
             else
                 writer.map_field( v.fq, v.old_name, "stage_out", "." + v.new_name );
@@ -2248,8 +2055,11 @@ motor::msl::generated_code_t::code_t glsl4_generator::generate(
     for( auto const & c : shd_.codes )
     {
         auto const source =
-            motor::msl::detail::make_document( c.lines, []( motor::string_in_t line )
-        { return this_file_glsl4::replace_buildin_symbols( motor::string_t( line ) ); } );
+            motor::msl::detail::make_document( c.lines, [ & ]( motor::string_in_t line )
+        {
+            return this_file_glsl4::replace_buildin_symbols(
+                motor::string_t( line ), es ? &shd_ : nullptr );
+        } );
         for( size_t i = 0; i < source.get_num_lines(); ++i )
         {
             text << writer.write( source.get_line( i ) ) << std::endl;

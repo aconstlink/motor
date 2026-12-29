@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "hlsl5_generator.h"
-#include "shader_writer.hpp"
+#include "stage_generation.hpp"
 
 #include <motor/log/global.h>
 #include <motor/std/sstream>
@@ -787,8 +787,9 @@ static size_t as_number( api_build_in_types const i ) noexcept
 }
 
 //******************************************************************************************************************
-motor::core::types::bool_t buildin_by_opcode(
-    motor::msl::buildin_type bit, motor::msl::api_specific_buildins_t & ret ) noexcept
+static motor::core::types::void_t buildin_by_opcode(
+    motor::msl::detail::builtin_types const & requested,
+    motor::msl::api_specific_buildins_t & ret ) noexcept
 {
     // clang-format off
     motor::msl::api_specific_buildins_t const api_buildins =
@@ -1499,113 +1500,103 @@ motor::core::types::bool_t buildin_by_opcode(
     } ;
     // clang-format on
 
-    if( bit == motor::msl::buildin_type::texture_dims )
+    for( auto const bit : requested )
     {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::texture_dims ) ] );
-        return true;
+        if( bit == motor::msl::buildin_type::texture_dims )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::texture_dims ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::linear_depth )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::linear_depth ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::ndc_coords )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::ndc_coords ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::rand_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_3 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_4 ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::noise_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::perlin_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_pnoise_1d_2_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_1d_2_1 ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::perlin_2d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin_2d_fade_2d ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_2d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::perlin_3d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin_3d_fade_3d ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_3d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::snoise_2d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_3d_3 ) ] );
+
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_2d ) ] );
+        }
+
+        else if( bit == motor::msl::buildin_type::snoise_3d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back(
+                api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_3d ) ] );
+        }
+        else if( bit == motor::msl::buildin_type::iqnoise )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_hash3 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::iqnoise ) ] );
+        }
+        else if( bit == motor::msl::buildin_type::fbm_1d )
+        {
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_1 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_2 ) ] );
+            ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_3 ) ] );
+        }
     }
-
-    else if( bit == motor::msl::buildin_type::linear_depth )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::linear_depth ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::ndc_coords )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::ndc_coords ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::rand_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_3 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_4 ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::noise_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
-
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::perlin_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_pnoise_1d_2_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_1d_2_1 ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::perlin_2d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perlin_2d_fade_2d ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_2d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::perlin_3d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back(
-            api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perlin_3d_fade_3d ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::perlin_3d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::snoise_2d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_3d_3 ) ] );
-
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_2d ) ] );
-        return true;
-    }
-
-    else if( bit == motor::msl::buildin_type::snoise_3d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back(
-            api_buildins[ as_number( api_build_in_types::int_perlin3d_taylor_invsqrt_4d ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::snoise_3d ) ] );
-        return true;
-    }
-    else if( bit == motor::msl::buildin_type::iqnoise )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_hash3 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::iqnoise ) ] );
-        return true;
-    }
-    else if( bit == motor::msl::buildin_type::fbm_1d )
-    {
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::rand_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::int_perm_4d_4 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::noise_1d_3 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_1 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_2 ) ] );
-        ret.emplace_back( api_buildins[ as_number( api_build_in_types::fbm_1d_3 ) ] );
-        return true;
-    }
-
-    return false;
 }
 } // namespace this_file_hlsl5
 motor::string_t hlsl5_generator::map_variable_type( motor::msl::type_cref_t type ) noexcept
@@ -1716,176 +1707,14 @@ motor::string_t hlsl5_generator::map_variable_binding( motor::msl::shader_type c
 }
 
 motor::msl::generated_code_t::shaders_t hlsl5_generator::generate(
-    motor::msl::generatable_cref_t genable_,
-    motor::msl::variable_mappings_cref_t var_map_ ) noexcept
+    motor::msl::generatable_cref_t input, motor::msl::variable_mappings_cref_t mappings ) noexcept
 {
-    motor::msl::variable_mappings_t var_map = var_map_;
-    motor::msl::generatable_t genable = genable_;
-
-    // start renaming internal variables
+    auto const expand = []( motor::string_rref_t line )
     {
-        for( auto & var : var_map )
-        {
-            if( var.fq == motor::msl::flow_qualifier::out &&
-                var.st == motor::msl::shader_type::vertex_shader &&
-                var.binding == motor::msl::binding::position )
-            {
-            }
-        }
-    }
-
-    // exchange inout with in and out variables
-    {
-        auto iter = var_map.begin();
-        while( iter != var_map.end() )
-        {
-            if( iter->fq == motor::msl::flow_qualifier::inout )
-            {
-                motor::msl::variable_mappings_t::value_type v = *iter;
-                {
-                    v.fq = motor::msl::flow_qualifier::in;
-                    *iter = v;
-                }
-                {
-                    v.fq = motor::msl::flow_qualifier::out;
-                    iter = var_map.insert( iter, v ) + 1;
-                }
-            }
-            ++iter;
-        }
-    }
-
-    // Shader lines are expanded once, when writing the stage.
-    for( auto & fragment : genable.frags )
-    {
-        for( auto & line : fragment.fragments )
-        {
-            line = this_file_hlsl5::replace_buildin_symbols( std::move( line ) );
-        }
-    }
-
-    // inject composite buildins
-    {
-        size_t accum = 0;
-
-        // accumulate number of entries
-        {
-            for( auto & s : genable.config.shaders )
-            {
-                for( auto & c : s.codes )
-                {
-                    accum += c.buildins.size();
-                }
-            }
-            for( auto & frg : genable.frags )
-            {
-                accum += frg.buildins.size();
-            }
-        }
-
-        motor::msl::post_parse::used_buildins_t tmp;
-        tmp.reserve( accum + 10 );
-
-        // fill build-ins that need to be processed
-        // in the 1st pass.
-        {
-            for( auto & s : genable.config.shaders )
-            {
-                for( auto & c : s.codes )
-                {
-                    for( auto & ubi : c.buildins )
-                    {
-                        if( std::find_if( tmp.begin(), tmp.end(), [ & ]( decltype( ubi ) const & d )
-                        { return d.bi.t == ubi.bi.t; } ) != tmp.end() )
-                            continue;
-
-                        tmp.emplace_back( ubi );
-                    }
-                }
-            }
-
-            for( auto & frg : genable.frags )
-            {
-                for( auto & ubi : frg.buildins )
-                {
-                    if( std::find_if( tmp.begin(), tmp.end(), [ & ]( decltype( ubi ) const & d )
-                    { return d.bi.t == ubi.bi.t; } ) != tmp.end() )
-                        continue;
-
-                    tmp.emplace_back( ubi );
-                }
-            }
-        }
-
-        motor::msl::api_specific_buildins_t buildins_;
-        buildins_.reserve( 10 );
-
-        for( auto iter = tmp.begin(); iter != tmp.end(); ++iter )
-        {
-            auto & ubi = *iter;
-
-            motor::msl::buildin_type test_bi = ubi.bi.t;
-
-            if( !this_file_hlsl5::buildin_by_opcode( test_bi, buildins_ ) ) continue;
-
-            // need further testing for build-ins using build-ins!
-            for( auto const & new_apibi : buildins_ )
-            {
-                if( std::find_if( genable.frags.begin(), genable.frags.end(),
-                        [ & ]( motor::msl::post_parse::library::fragment_in_t d )
-                { return d.sig == new_apibi.sig; } ) == genable.frags.end() )
-                {
-                    genable.frags.emplace_back(
-                        motor::msl::post_parse::library_t::fragment_t( { // motor::msl::signature_t
-                            new_apibi.sig, new_apibi.fragments,
-                            // motor::msl::post_parse::used_buildins_t (biuld_ins)
-                            {},
-                            // dependency symbols (deps)
-                            {},
-                            // sym_long
-                            motor::msl::symbol_t( new_apibi.sig.name ) } ) );
-                }
-            }
-            buildins_.clear();
-        }
-    }
-
-    motor::msl::generated_code_t::shaders_t ret;
-
-    for( auto const & s : genable.config.shaders )
-    {
-        motor::msl::shader_type const s_type = s.type;
-
-        motor::msl::generated_code_t::shader_t shd;
-
-        for( auto & var : var_map )
-        {
-            if( var.st != s_type ) continue;
-
-            motor::msl::generated_code_t::variable_t v;
-            v.binding = var.binding;
-            v.fq = var.fq;
-            v.name = var.new_name;
-            shd.variables.emplace_back( std::move( v ) );
-        }
-
-        // generate the code
-        {
-            if( s_type == motor::msl::shader_type::unknown )
-            {
-                motor::log::global_t::warning( "[hlsl generator] : unknown shader type" );
-                continue;
-            }
-            shd.type = s_type;
-
-            shd.codes.emplace_back(
-                this_t::generate( genable, s, var_map, motor::msl::api_type::d3d11 ) );
-        }
-
-        ret.emplace_back( std::move( shd ) );
-    }
-
-    return ret;
+        return this_file_hlsl5::replace_buildin_symbols( std::move( line ) );
+    };
+    return motor::msl::detail::generate_stages( *this, motor::msl::api_type::d3d11, input,
+        motor::msl::detail::split_inout( mappings ), expand, this_file_hlsl5::buildin_by_opcode );
 }
 
 motor::msl::generated_code_t::code_t hlsl5_generator::generate(
@@ -1899,18 +1728,7 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
     writer.dependencies( genable, s, []( motor::string_in_t value )
     { return this_file_hlsl5::replace_buildin_symbols( motor::string_t( value ) ); } );
 
-    motor::msl::shader_type_array_t shader_types;
-
-    // getting all involved shader types so interface
-    // blocks can be formed later on.
-    {
-        for( auto & i : shader_types ) i = motor::msl::shader_type::unknown;
-
-        size_t i = 0;
-        for( auto const & shd : genable.config.shaders ) shader_types[ i++ ] = shd.type;
-        motor::msl::sort_shader_type_array( shader_types );
-    }
-
+    auto const shader_types = motor::msl::detail::stage_order( genable );
     motor::msl::shader_type const sht_cur = s.type;
     motor::msl::shader_type const sht_before =
         motor::msl::shader_type_before( s.type, shader_types );
@@ -1923,54 +1741,7 @@ motor::msl::generated_code_t::code_t hlsl5_generator::generate(
 
     text << "// config name: " << genable.config.name << std::endl << std::endl;
 
-    // make prototypes declarations from function signatures
-    // the prototype help with not having to sort funk definitions
-    {
-        text << "// Declarations // " << std::endl;
-        for( auto const & f : genable.frags )
-        {
-            text << this_t::map_variable_type( f.sig.return_type ) << " ";
-            text << f.sym_long.expand( "_" ) << " ( ";
-            for( auto const & a : f.sig.args )
-            {
-                text << this_t::map_variable_type( a.type ) << " " << a.name << ", ";
-            }
-            text.seekp( -2, std::ios_base::end );
-            text << " ) ; " << std::endl;
-        }
-        text << std::endl;
-    }
-
-    // make all functions with replaced symbols
-    {
-        text << "// Definitions // " << std::endl;
-        for( auto const & f : genable.frags )
-        {
-            // make signature
-            {
-                text << this_t::map_variable_type( f.sig.return_type ) << " ";
-                text << f.sym_long.expand( "_" ) << " ( ";
-                for( auto const & a : f.sig.args )
-                {
-                    text << this_t::map_variable_type( a.type ) + " " + a.name + ", ";
-                }
-                text.seekp( -2, std::ios_base::end );
-                text << " )" << std::endl;
-            }
-
-            // make body
-            {
-                text << "{" << std::endl;
-                auto const source = motor::msl::detail::make_document( f.fragments );
-                for( size_t i = 0; i < source.get_num_lines(); ++i )
-                {
-                    text << writer.write( source.get_line( i ) ) << std::endl;
-                }
-                text << "}" << std::endl;
-            }
-        }
-        text << std::endl;
-    }
+    motor::msl::detail::write_functions( text, genable, writer, true );
 
     // textures
     {

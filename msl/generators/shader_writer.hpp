@@ -231,6 +231,11 @@ class shader_writer
 
     explicit shader_writer( TypeName const type_name ) noexcept : _type_name( type_name ) {}
 
+    motor::string_t type_name( type_cref_t type ) const noexcept
+    {
+        return _type_name( type );
+    }
+
     void_t map_field( flow_qualifier const flow, std::string_view const name,
         motor::string_t prefix, motor::string_t member ) noexcept
     {
