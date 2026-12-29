@@ -15,6 +15,7 @@
 
 #include <Windows.h>
 #include <GLES3/gl3.h>
+#include <algorithm>
 #include <bit>
 #include <climits>
 #include <cstring>
@@ -80,6 +81,15 @@ struct es3_api
     decltype( &glTexParameteri ) TexParameteri = nullptr;
     decltype( &glPixelStorei ) PixelStorei = nullptr;
     decltype( &glDeleteTextures ) DeleteTextures = nullptr;
+    decltype( &glGetStringi ) GetStringi = nullptr;
+    decltype( &glGenFramebuffers ) GenFramebuffers = nullptr;
+    decltype( &glDeleteFramebuffers ) DeleteFramebuffers = nullptr;
+    decltype( &glBindFramebuffer ) BindFramebuffer = nullptr;
+    decltype( &glFramebufferTexture2D ) FramebufferTexture2D = nullptr;
+    decltype( &glCheckFramebufferStatus ) CheckFramebufferStatus = nullptr;
+    decltype( &glDrawBuffers ) DrawBuffers = nullptr;
+    decltype( &glReadBuffer ) ReadBuffer = nullptr;
+    decltype( &glTexStorage2D ) TexStorage2D = nullptr;
     decltype( &glClearColor ) ClearColor = nullptr;
     decltype( &glClearDepthf ) ClearDepthf = nullptr;
     decltype( &glClear ) Clear = nullptr;
@@ -93,6 +103,11 @@ struct es3_api
     decltype( &glScissor ) Scissor = nullptr;
     decltype( &glBlendEquation ) BlendEquation = nullptr;
     decltype( &glBlendFunc ) BlendFunc = nullptr;
+
+    static constexpr GLint target_limit = 8;
+    size_t max_targets = 0;
+    uint_t max_texture_size = 0;
+    bool_t float_linear = false;
 
     bool_t load( HMODULE const module ) noexcept
     {
@@ -148,6 +163,15 @@ struct es3_api
         MOTOR_ES3_LOAD( TexParameteri )
         MOTOR_ES3_LOAD( PixelStorei )
         MOTOR_ES3_LOAD( DeleteTextures )
+        MOTOR_ES3_LOAD( GetStringi )
+        MOTOR_ES3_LOAD( GenFramebuffers )
+        MOTOR_ES3_LOAD( DeleteFramebuffers )
+        MOTOR_ES3_LOAD( BindFramebuffer )
+        MOTOR_ES3_LOAD( FramebufferTexture2D )
+        MOTOR_ES3_LOAD( CheckFramebufferStatus )
+        MOTOR_ES3_LOAD( DrawBuffers )
+        MOTOR_ES3_LOAD( ReadBuffer )
+        MOTOR_ES3_LOAD( TexStorage2D )
         MOTOR_ES3_LOAD( ClearColor )
         MOTOR_ES3_LOAD( ClearDepthf )
         MOTOR_ES3_LOAD( Clear )
@@ -164,7 +188,28 @@ struct es3_api
 #undef MOTOR_ES3_LOAD
         GLint version = 0;
         GetIntegerv( GL_MAJOR_VERSION, &version );
-        return version >= 3 && GetError() == GL_NO_ERROR;
+        if( version < 3 ) return false;
+        GLint colors = 0;
+        GLint outputs = 0;
+        GLint size = 0;
+        GetIntegerv( GL_MAX_COLOR_ATTACHMENTS, &colors );
+        GetIntegerv( GL_MAX_DRAW_BUFFERS, &outputs );
+        GetIntegerv( GL_MAX_TEXTURE_SIZE, &size );
+        max_targets = size_t( std::min( { colors, outputs, target_limit } ) );
+        max_texture_size = uint_t( size );
+        GLint extensions = 0;
+        GetIntegerv( GL_NUM_EXTENSIONS, &extensions );
+        for( GLint i = 0; i < extensions; ++i )
+        {
+            auto const * const ext = GetStringi( GL_EXTENSIONS, GLuint( i ) );
+            if( ext && std::strcmp( reinterpret_cast< char_cptr_t >( ext ),
+                           "GL_OES_texture_float_linear" ) == 0 )
+            {
+                float_linear = true;
+                break;
+            }
+        }
+        return GetError() == GL_NO_ERROR;
     }
 
     g::result check( char const * const operation ) const noexcept
@@ -228,11 +273,22 @@ struct texture
 {
     motor::string_t name;
     GLuint id = 0;
+    size_t owner = invalid_id;
+};
+
+struct framebuffer
+{
+    motor::string_t name;
+    GLuint id = 0;
+    GLsizei width = 0;
+    GLsizei height = 0;
+    motor::vector< size_t > attachments;
 };
 
 struct uniform_value
 {
     GLfloat data[ 16 ] = {};
+    GLint integer = 0;
     size_t texture_id = invalid_id;
 };
 
@@ -266,6 +322,8 @@ struct es3_backend::pimpl : es3_api
     resources< geometry > geometries;
     resources< program > programs;
     resources< texture > textures;
+    resources< framebuffer > framebuffers;
+    size_t target = invalid_id;
     resources< motor::vector< g::render_state_sets_t > > states;
     resources< motor::string_t > renders;
     motor::vector< g::render_state_sets_t > stack;
@@ -300,6 +358,8 @@ struct es3_backend::pimpl : es3_api
         BindVertexArray( 0 );
         for( auto const & entry : geometries ) destroy( entry.second );
         for( auto const & entry : programs ) destroy( entry.second );
+        BindFramebuffer( GL_FRAMEBUFFER, 0 );
+        for( auto const & entry : framebuffers ) destroy( entry.second );
         for( auto const & entry : textures ) destroy( entry.second );
     }
 
@@ -433,6 +493,186 @@ struct es3_backend::pimpl : es3_api
         return install( obj, geometries, std::move( mesh ) );
     }
 
+    // The FBO owns its attachments. They share the sampler namespace with images,
+    // but their IDs and lifetime follow the framebuffer, including on resize.
+    void_t destroy( framebuffer const & fb ) noexcept
+    {
+        if( fb.id ) DeleteFramebuffers( 1, &fb.id );
+        for( auto const key : fb.attachments )
+        {
+            auto const it = textures.find( key );
+            destroy( it->second );
+            textures.erase( it );
+        }
+    }
+
+    void_t default_viewport( void_t ) const noexcept
+    {
+        if( target == invalid_id )
+            Viewport( 0, 0, GLsizei( window.width ), GLsizei( window.height ) );
+        else
+        {
+            auto const & fb = framebuffers.at( target );
+            Viewport( 0, 0, fb.width, fb.height );
+        }
+    }
+
+    g::result bind_framebuffer( size_t const key ) noexcept
+    {
+        BindFramebuffer( GL_FRAMEBUFFER, key == invalid_id ? 0 : framebuffers.at( key ).id );
+        if( check( "Bind framebuffer" ) != g::result::ok ) return g::result::failed;
+
+        target = key;
+        // A state may be pushed before use(), for example by the Bloom passes.
+        if( stack.empty() || !stack.back().view_s.ss.do_activate ) default_viewport();
+        return check( "Framebuffer viewport" );
+    }
+
+    g::result allocate_attachments( framebuffer & fb, motor::vector< texture > & images,
+        size_t const colors, GLenum const color_format, GLenum const depth_format ) const noexcept
+    {
+        GenFramebuffers( 1, &fb.id );
+        if( check( "Generate framebuffer" ) != g::result::ok || !fb.id )
+            return fail( "Cannot allocate framebuffer " + fb.name );
+
+        GLint previous_texture = 0;
+        GetIntegerv( GL_TEXTURE_BINDING_2D, &previous_texture );
+        BindFramebuffer( GL_FRAMEBUFFER, fb.id );
+        if( check( "Bind new framebuffer" ) != g::result::ok ) return g::result::failed;
+
+        GLenum const depth_slot =
+            depth_format == GL_DEPTH24_STENCIL8 ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+        GLenum outputs[ target_limit ] = {};
+        for( size_t i = 0; i < images.size(); ++i )
+        {
+            auto & image = images[ i ];
+            auto const format = i < colors ? color_format : depth_format;
+            auto const slot = i < colors ? GLenum( GL_COLOR_ATTACHMENT0 + i ) : depth_slot;
+            if( i < colors ) outputs[ i ] = slot;
+
+            GenTextures( 1, &image.id );
+            if( !image.id ) break;
+            BindTexture( GL_TEXTURE_2D, image.id );
+            TexStorage2D( GL_TEXTURE_2D, 1, format, fb.width, fb.height );
+            GLint const filter =
+                i < colors && ( format != GL_RGBA32F || float_linear ) ? GL_LINEAR : GL_NEAREST;
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+            FramebufferTexture2D( GL_FRAMEBUFFER, slot, GL_TEXTURE_2D, image.id, 0 );
+        }
+
+        // Depth-only targets have neither a color output nor a color read buffer.
+        DrawBuffers( GLsizei( colors ), outputs );
+        ReadBuffer( colors ? GL_COLOR_ATTACHMENT0 : GL_NONE );
+        auto const status = CheckFramebufferStatus( GL_FRAMEBUFFER );
+        BindTexture( GL_TEXTURE_2D, GLuint( previous_texture ) );
+        BindFramebuffer( GL_FRAMEBUFFER, target == invalid_id ? 0 : framebuffers.at( target ).id );
+
+        if( check( "Framebuffer allocation" ) != g::result::ok ||
+            status != GL_FRAMEBUFFER_COMPLETE || !images.back().id )
+        {
+            auto const format = color_format == GL_RGBA32F ? " (RGBA32F, status " : " (status ";
+            return fail(
+                "Incomplete framebuffer " + fb.name + format + motor::to_string( status ) + ")" );
+        }
+        return g::result::ok;
+    }
+
+    g::result create_framebuffer( g::framebuffer_object_mtr_t const obj ) noexcept
+    {
+        auto const & name = obj->name();
+        auto const dims = obj->get_dims();
+        auto const colors = obj->get_num_color_targets();
+        auto const depth = obj->get_depth_target();
+        bool_t const has_depth = depth != g::depth_stencil_target_type::unknown;
+        if( name.empty() || ( !colors && !has_depth ) || dims.x() == 0 || dims.y() == 0 ||
+            dims.x() > max_texture_size || dims.y() > max_texture_size || colors > max_targets )
+            return fail( "Invalid framebuffer size or attachment count for " + name );
+
+        GLenum color_format = GL_NONE;
+        if( colors )
+        {
+            switch( obj->get_color_target() )
+            {
+            case g::color_target_type::rgba_uint_8:
+                color_format = GL_RGBA8;
+                break;
+            case g::color_target_type::rgba_float_32:
+                color_format = GL_RGBA32F;
+                break;
+            default:
+                return fail( "Unsupported framebuffer color format for " + name );
+            }
+        }
+
+        GLenum depth_format = GL_NONE;
+        switch( depth )
+        {
+        case g::depth_stencil_target_type::unknown:
+            break;
+        case g::depth_stencil_target_type::depth32:
+            depth_format = GL_DEPTH_COMPONENT32F;
+            break;
+        case g::depth_stencil_target_type::depth24_stencil8:
+            depth_format = GL_DEPTH24_STENCIL8;
+            break;
+        default:
+            return fail( "Unsupported framebuffer depth format for " + name );
+        }
+
+        auto const old = obj->get_oid( bid );
+        auto const match = find_name( framebuffers, name );
+        if( ( match != invalid_id && match != old ) ||
+            ( old != invalid_id && !framebuffers.contains( old ) ) )
+            return fail( "Duplicate or stale framebuffer " + name );
+
+        // Validate every name before allocating. A failed replacement must leave
+        // the previous framebuffer and all of its texture bindings available.
+        motor::vector< texture > images( colors + size_t( has_depth ) );
+        for( size_t i = 0; i < images.size(); ++i )
+        {
+            auto & image = images[ i ];
+            image.name = i < colors ? name + "." + motor::to_string( i ) : name + ".depth";
+            auto const key = find_name( textures, image.name );
+            if( key != invalid_id && ( old == invalid_id || textures.at( key ).owner != old ) )
+                return fail( "Duplicate attachment name " + image.name );
+        }
+
+        framebuffer fb;
+        fb.name = name;
+        fb.width = GLsizei( dims.x() );
+        fb.height = GLsizei( dims.y() );
+        bool_t const replace_active = old != invalid_id && old == target;
+        auto const result = allocate_attachments( fb, images, colors, color_format, depth_format );
+        if( result != g::result::ok ||
+            ( replace_active && bind_framebuffer( invalid_id ) != g::result::ok ) )
+        {
+            destroy( fb );
+            for( auto const & image : images ) destroy( image );
+            return g::result::failed;
+        }
+
+        if( old != invalid_id )
+        {
+            destroy( framebuffers.at( old ) );
+            framebuffers.erase( old );
+        }
+        auto const key = next_id++;
+        fb.attachments.reserve( images.size() );
+        for( auto & image : images )
+        {
+            image.owner = key;
+            auto const id = next_id++;
+            textures.emplace( id, std::move( image ) );
+            fb.attachments.push_back( id );
+        }
+        framebuffers.emplace( key, std::move( fb ) );
+        obj->set_oid( bid, key );
+        return replace_active ? bind_framebuffer( key ) : g::result::ok;
+    }
+
     static GLint wrap( g::texture_wrap_type const w ) noexcept
     {
         switch( w )
@@ -553,6 +793,8 @@ struct es3_backend::pimpl : es3_api
             auto shape = g::type_struct::undefined;
             switch( type )
             {
+            case GL_INT:
+            case GL_BOOL:
             case GL_FLOAT:
                 shape = g::type_struct::vec1;
                 break;
@@ -608,6 +850,40 @@ struct es3_backend::pimpl : es3_api
         return install( owner, programs, std::move( shader ) );
     }
 
+    static void_t collect_defaults(
+        motor::msl::post_parse::config_cref_t config, g::variable_set_ref_t defaults ) noexcept
+    {
+        for( auto const & stage : config.shaders )
+        {
+            for( auto const & var : stage.variables )
+            {
+                if( var.def_val >= config.def_values.size() ) continue;
+                auto const * const source = config.def_values[ var.def_val ];
+                auto const assign = [ & ]< typename T >( T const & value )
+                {
+                    defaults.data_variable< T >( var.name )->set( value );
+                };
+
+                using namespace motor::msl;
+                if( auto const * const scalar = dynamic_cast< float_dv_t const * >( source ) )
+                    assign( scalar->get() );
+                else if( auto const * const number = dynamic_cast< int_dv_t const * >( source ) )
+                    assign( number->get() );
+                else if( auto const * const flag =
+                             dynamic_cast< generic_default_value< bool_t > const * >( source ) )
+                    assign( flag->get() );
+                else if( auto const * const v2 = dynamic_cast< vec2f_dv_t const * >( source ) )
+                    assign( v2->get() );
+                else if( auto const * const v3 = dynamic_cast< vec3f_dv_t const * >( source ) )
+                    assign( v3->get() );
+                else if( auto const * const v4 = dynamic_cast< vec4f_dv_t const * >( source ) )
+                    assign( v4->get() );
+                else if( auto const * const image = dynamic_cast< texture_dv_t const * >( source ) )
+                    defaults.texture_variable( var.name )->set( image->get().name );
+            }
+        }
+    }
+
     g::result translate( g::msl_object_mtr_t const obj, g::shader_object_ref_t shader ) noexcept
     {
         motor::msl::database_t db;
@@ -623,10 +899,20 @@ struct es3_backend::pimpl : es3_api
 
         auto resolved = motor::msl::dependency_resolver_t().resolve( &db, configurations.front() );
         if( !resolved.missing.empty() ) return fail( obj->name() + " unresolved MSL dependencies" );
+        g::variable_set_t defaults;
+        collect_defaults( resolved.config, defaults );
         motor::msl::generator_t generator( std::move( resolved ) );
         auto const code = generator.generate< motor::msl::essl::essl3_generator_t >();
         g::msl_bridge::create_by_api_type( g::shader_api_type::glsles_3_0, code, shader );
-        return build( obj, shader );
+        auto const result = build( obj, shader );
+        if( result != g::result::ok ) return result;
+
+        // Publish defaults before compilation listeners bind the variable sets.
+        for( auto const & entry : obj->borrow_variable_sets() )
+        {
+            if( entry.vs ) entry.vs->clone_from_if_not_exist( &defaults );
+        }
+        return g::result::ok;
     }
 
     g::result prepare( draw & command, g::render_object_mtr_t const ro, size_t const program_id,
@@ -664,8 +950,23 @@ struct es3_backend::pimpl : es3_api
                 continue;
             }
 
-            g::ivariable_ptr_t var = nullptr;
             auto const * const name = u.name.c_str();
+            if( u.type == GL_INT )
+            {
+                auto const * const integer = vs->find_data_variable< int_t >( name );
+                if( !integer ) return fail( "Missing or incompatible uniform " + u.name );
+                value.integer = GLint( integer->get() );
+                continue;
+            }
+            if( u.type == GL_BOOL )
+            {
+                auto const * const flag = vs->find_data_variable< bool_t >( name );
+                if( !flag ) return fail( "Missing or incompatible uniform " + u.name );
+                value.integer = flag->get() ? GL_TRUE : GL_FALSE;
+                continue;
+            }
+
+            g::ivariable_ptr_t var = nullptr;
             switch( u.shape )
             {
             case g::type_struct::vec1:
@@ -729,8 +1030,14 @@ struct es3_backend::pimpl : es3_api
         auto const count =
             GLsizei( rd.num_elems == invalid_id ? mesh.count - rd.start : rd.num_elems );
         for( auto const & val : command.values )
-            if( val.texture_id != invalid_id && !textures.contains( val.texture_id ) )
-                return fail( "Stale texture" );
+        {
+            if( val.texture_id == invalid_id ) continue;
+            auto const it = textures.find( val.texture_id );
+            if( it == textures.end() ) return fail( "Stale texture" );
+            // use() runs after preparation, so the destination is known only here.
+            if( target != invalid_id && it->second.owner == target )
+                return fail( "Cannot sample the active framebuffer attachment " + it->second.name );
+        }
 
         BindVertexArray( mesh.vao );
         BindBuffer( GL_ARRAY_BUFFER, mesh.vbo );
@@ -758,6 +1065,10 @@ struct es3_backend::pimpl : es3_api
             auto const & val = command.values[ i ];
             switch( u.type )
             {
+            case GL_INT:
+            case GL_BOOL:
+                Uniform1i( u.location, val.integer );
+                break;
             case GL_FLOAT:
                 Uniform1fv( u.location, 1, val.data );
                 break;
@@ -828,7 +1139,7 @@ struct es3_backend::pimpl : es3_api
         if( rs.view_s.ss.do_activate )
             Viewport( vp.x(), vp.y(), vp.z(), vp.w() );
         else
-            Viewport( 0, 0, GLsizei( window.width ), GLsizei( window.height ) );
+            default_viewport();
 
         if( rs.scissor_s.ss.do_activate )
         {
@@ -1092,6 +1403,7 @@ void_t es3_backend::render_begin( void_t ) noexcept
 void_t es3_backend::render_end( void_t ) noexcept
 {
     _pimpl->stack.clear();
+    if( valid() && _pimpl->target != invalid_id ) _pimpl->bind_framebuffer( invalid_id );
     _pimpl->frame.clear();
     _pimpl->cursor = 0;
 }
@@ -1131,23 +1443,42 @@ g::result es3_backend::update( g::array_object_mtr_t ) noexcept
     return fail( "array objects are not supported" );
 }
 
-g::result es3_backend::configure( g::framebuffer_object_mtr_t ) noexcept
+g::result es3_backend::configure( g::framebuffer_object_mtr_t const obj ) noexcept
 {
-    return fail( "framebuffer objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    return _pimpl->create_framebuffer( obj );
 }
 
-g::result es3_backend::release( g::framebuffer_object_mtr_t ) noexcept
+g::result es3_backend::release( g::framebuffer_object_mtr_t const obj ) noexcept
 {
-    return fail( "framebuffer objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    if( _pimpl->target != invalid_id && _pimpl->target == obj->get_oid( get_bid() ) )
+    {
+        auto const result = _pimpl->bind_framebuffer( invalid_id );
+        if( result != g::result::ok ) return result;
+    }
+    return _pimpl->release( obj, _pimpl->framebuffers );
 }
 
-g::result es3_backend::use( g::framebuffer_object_mtr_t ) noexcept
+g::result es3_backend::use( g::framebuffer_object_mtr_t const obj ) noexcept
 {
-    return fail( "framebuffer objects are not supported" );
+    if( !valid() ) return g::result::invalid;
+    if( !obj ) return unuse( unuse_type::framebuffer );
+    auto const key = obj->get_oid( get_bid() );
+    // A copied object can still refer to the ID from before a resize. Never
+    // let the next pass accidentally draw into the previously bound target.
+    if( key == invalid_id || !_pimpl->framebuffers.contains( key ) )
+    {
+        _pimpl->bind_framebuffer( invalid_id );
+        return fail( "Framebuffer has not been configured: " + obj->name() );
+    }
+    return _pimpl->bind_framebuffer( key );
 }
 
-g::result es3_backend::unuse( unuse_type const ) noexcept
+g::result es3_backend::unuse( unuse_type const type ) noexcept
 {
-    return fail( "Framebuffer and streamout objects are not supported" );
+    if( !valid() ) return g::result::invalid;
+    if( type != unuse_type::framebuffer ) return fail( "streamout objects are not supported" );
+    return _pimpl->bind_framebuffer( invalid_id );
 }
 } // namespace motor::platform::gen4
