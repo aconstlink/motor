@@ -629,6 +629,11 @@ bool_t balanced( std::string_view const source, char_t const open, char_t const 
     return depth == 0;
 }
 
+bool_t is_logical_operator_char( char_t const c )
+{
+    return c == '&' || c == '|';
+}
+
 void_t insert_spaces( motor::string_ref_t s, bool_t const test_operators )
 {
     if( s.size() <= 2 ) return;
@@ -644,6 +649,9 @@ void_t insert_spaces( motor::string_ref_t s, bool_t const test_operators )
         {
             char_t const cur = aline[ ic ];
             if( cur == ' ' ) return false;
+
+            // Keep && and || intact, even next to a unary operator in e.g. a&&!b.
+            if( is_logical_operator_char( cur ) ) return cur != aline[ io ];
 
             for( size_t o = 0; o < num_ops; ++o )
             {
@@ -807,23 +815,31 @@ void_t replace_operators( parser::statements_ref_t ss )
 
     // Match compound operators before their single-character forms.
     {
-        static constexpr repl repls[] = { { "*=", ":mul_asg:" }, { "/=", ":div_asg:" },
-            { "+=", ":add_asg:" }, { "-=", ":sub_asg:" }, { "<=", ":leq:" }, { ">=", ":geq:" },
-            { "!=", ":neq:" }, { "==", ":eqeq:" } };
+        static constexpr repl assignments[] = { { "*=", ":mul_asg:" }, { "/=", ":div_asg:" },
+            { "+=", ":add_asg:" }, { "-=", ":sub_asg:" } };
+        static constexpr repl comparisons[] = {
+            { "<=", ":leq:" }, { ">=", ":geq:" }, { "!=", ":neq:" }, { "==", ":eqeq:" } };
 
-        auto const is_stop = []( char_t const t, size_t const l )
+        auto const is_assignment_stop = []( char_t const c, size_t const depth )
         {
-            if( l == size_t( -1 ) ) return true;
-            if( l != 0 ) return false;
-            if( t == ';' || t == ',' ) return true;
-            return false;
+            return depth == size_t( -1 ) || ( depth == 0 && ( c == ';' || c == ',' ) );
+        };
+
+        auto const is_comparison_stop = [ & ]( char_t const c, size_t const depth )
+        {
+            return is_assignment_stop( c, depth ) ||
+                   ( depth == 0 && is_logical_operator_char( c ) );
         };
 
         for( auto & line : ss )
         {
-            for( auto const & r : repls )
+            for( auto const & r : assignments )
             {
-                do_replacement( line, r, is_stop );
+                do_replacement( line, r, is_assignment_stop );
+            }
+            for( auto const & r : comparisons )
+            {
+                do_replacement( line, r, is_comparison_stop );
             }
         }
     }
@@ -835,15 +851,15 @@ void_t replace_operators( parser::statements_ref_t ss )
             { "*", ":mmul:" }, // math multiplication
             { "'", ":cmul:" }, // component-wise multiplication
             { "/", ":div:" }, { "+", ":add:" }, { "-", ":sub:" }, { ">>", ":rs:" },
-            { "<<", ":ls:" }, { "<", ":lt:" }, { ">", ":gt:" }, { "||", ":lor:" },
-            { "&&", ":land:" } };
+            { "<<", ":ls:" }, { "<", ":lt:" }, { ">", ":gt:" }, { "&&", ":land:" },
+            { "||", ":lor:" } };
 
         auto const is_stop = []( char_t const t, size_t const l )
         {
             if( l == size_t( -1 ) ) return true;
             if( l != 0 ) return false;
             if( t == '*' || t == '/' || t == '+' || t == '-' || t == '=' || t == ';' || t == ',' ||
-                t == '>' || t == '<' )
+                t == '>' || t == '<' || is_logical_operator_char( t ) )
                 return true;
             return false;
         };
