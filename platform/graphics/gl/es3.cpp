@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
+#include <cstdint>
 #include <cstring>
 
 namespace motor::platform::gen4
@@ -49,6 +50,11 @@ struct es3_api
     decltype( &glEnableVertexAttribArray ) EnableVertexAttribArray = nullptr;
     decltype( &glDisableVertexAttribArray ) DisableVertexAttribArray = nullptr;
     decltype( &glVertexAttribPointer ) VertexAttribPointer = nullptr;
+    decltype( &glBindBufferBase ) BindBufferBase = nullptr;
+    decltype( &glBeginTransformFeedback ) BeginTransformFeedback = nullptr;
+    decltype( &glEndTransformFeedback ) EndTransformFeedback = nullptr;
+    decltype( &glTransformFeedbackVaryings ) TransformFeedbackVaryings = nullptr;
+    decltype( &glGetTransformFeedbackVarying ) GetTransformFeedbackVarying = nullptr;
     decltype( &glDrawArrays ) DrawArrays = nullptr;
     decltype( &glDrawElements ) DrawElements = nullptr;
     decltype( &glCreateShader ) CreateShader = nullptr;
@@ -108,6 +114,7 @@ struct es3_api
     static constexpr GLint target_limit = 8;
     size_t max_targets = 0;
     uint_t max_texture_size = 0;
+    GLint max_feedback_components = 0;
     bool_t float_linear = false;
 
     bool_t load( HMODULE const module ) noexcept
@@ -132,6 +139,11 @@ struct es3_api
         MOTOR_ES3_LOAD( EnableVertexAttribArray )
         MOTOR_ES3_LOAD( DisableVertexAttribArray )
         MOTOR_ES3_LOAD( VertexAttribPointer )
+        MOTOR_ES3_LOAD( BindBufferBase )
+        MOTOR_ES3_LOAD( BeginTransformFeedback )
+        MOTOR_ES3_LOAD( EndTransformFeedback )
+        MOTOR_ES3_LOAD( TransformFeedbackVaryings )
+        MOTOR_ES3_LOAD( GetTransformFeedbackVarying )
         MOTOR_ES3_LOAD( DrawArrays )
         MOTOR_ES3_LOAD( DrawElements )
         MOTOR_ES3_LOAD( CreateShader )
@@ -197,6 +209,7 @@ struct es3_api
         GetIntegerv( GL_MAX_COLOR_ATTACHMENTS, &colors );
         GetIntegerv( GL_MAX_DRAW_BUFFERS, &outputs );
         GetIntegerv( GL_MAX_TEXTURE_SIZE, &size );
+        GetIntegerv( GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS, &max_feedback_components );
         max_targets = size_t( std::min( { colors, outputs, target_limit } ) );
         max_texture_size = uint_t( size );
         GLint extensions = 0;
@@ -233,6 +246,8 @@ struct vertex_element
     g::vertex_attribute semantic;
     GLint components;
     size_t offset;
+
+    bool_t operator==( vertex_element const & ) const noexcept = default;
 };
 
 struct geometry
@@ -245,6 +260,7 @@ struct geometry
     GLenum index_type = 0;
     size_t index_size = 0;
     size_t count = 0;
+    size_t vertices = 0;
     GLsizei stride = 0;
     motor::vector< vertex_element > layout;
 };
@@ -269,6 +285,8 @@ struct program
     GLuint id = 0;
     motor::vector< attribute > attributes;
     motor::vector< uniform > uniforms;
+    motor::vector< vertex_element > outputs;
+    bool_t discard = false;
 };
 
 struct texture
@@ -282,6 +300,19 @@ struct array_texture : texture
 {
     GLsizei width = 0;
     GLsizei height = 0;
+};
+
+struct streamout
+{
+    motor::string_t name;
+    size_t capacity = 0;
+    geometry buffers[ 2 ];
+    size_t read = 0;
+    bool_t captured = false;
+
+    // Only materialize a texture for shaders that use fetch_data on this stream.
+    array_texture view;
+    bool_t dirty = false;
 };
 
 struct framebuffer
@@ -299,6 +330,7 @@ struct uniform_value
     GLint integer = 0;
     size_t texture_id = invalid_id;
     size_t array_id = invalid_id;
+    size_t stream_id = invalid_id;
 };
 
 // The app thread can change variable sets once execute_prepare finishes.
@@ -306,6 +338,7 @@ struct draw
 {
     size_t program_id = invalid_id;
     size_t geometry_id = invalid_id;
+    size_t stream_id = invalid_id;
     motor::vector< uniform_value > values;
     bool_t ready = false;
 };
@@ -332,6 +365,8 @@ struct es3_backend::pimpl : es3_api
     resources< program > programs;
     resources< texture > textures;
     resources< array_texture > arrays;
+    resources< streamout > streams;
+    size_t capture_target = invalid_id;
     resources< framebuffer > framebuffers;
     size_t target = invalid_id;
     resources< motor::vector< g::render_state_sets_t > > states;
@@ -358,6 +393,12 @@ struct es3_backend::pimpl : es3_api
         if( image.id ) DeleteTextures( 1, &image.id );
     }
 
+    void_t destroy( streamout const & stream ) const noexcept
+    {
+        for( auto const & buffer : stream.buffers ) destroy( buffer );
+        destroy( stream.view );
+    }
+
     void_t destroy( motor::vector< g::render_state_sets_t > const & ) const noexcept {}
     void_t destroy( motor::string_in_t ) const noexcept {}
 
@@ -372,6 +413,7 @@ struct es3_backend::pimpl : es3_api
         for( auto const & entry : framebuffers ) destroy( entry.second );
         for( auto const & entry : textures ) destroy( entry.second );
         for( auto const & entry : arrays ) destroy( entry.second );
+        for( auto const & entry : streams ) destroy( entry.second );
     }
 
     template < typename T >
@@ -411,16 +453,80 @@ struct es3_backend::pimpl : es3_api
         return g::result::ok;
     }
 
+    static bool_t set_layout( geometry & mesh, g::vertex_buffer_cref_t vertices ) noexcept
+    {
+        auto const stride = vertices.get_layout_sib();
+        if( !stride || stride > INT_MAX ) return false;
+        mesh.stride = GLsizei( stride );
+        size_t offset = 0;
+        vertices.for_each_layout_element( [ & ]( g::vertex_buffer_t::data_cref_t element )
+        {
+            if( element.type != g::type::tfloat || element.type_struct < g::type_struct::vec1 ||
+                element.type_struct > g::type_struct::vec4 )
+                return;
+            auto const count = g::size_of( element.type_struct );
+            mesh.layout.push_back( { element.va, GLint( count ), offset } );
+            offset += sizeof( GLfloat ) * count;
+        } );
+        return offset == stride && mesh.layout.size() == vertices.get_num_layout_elements();
+    }
+
+    g::result create_stream( g::streamout_object_mtr_t const obj, bool_t const update ) noexcept
+    {
+        auto const id = obj->get_oid( bid );
+        if( id != invalid_id && id == capture_target )
+            return fail( "Cannot resize the active stream " + obj->name() );
+        if( obj->num_buffers() != 1 || !obj->size() || obj->size() > INT_MAX )
+            return fail( "Expected one interleaved stream with positive capacity " + obj->name() );
+
+        streamout stream;
+        stream.name = obj->name();
+        stream.capacity = obj->size();
+        auto & first = stream.buffers[ 0 ];
+        first.name = stream.name;
+        if( !set_layout( first, obj->get_buffer( 0 ) ) ||
+            first.stride / GLsizei( sizeof( GLfloat ) ) > max_feedback_components ||
+            stream.capacity > size_t( INTPTR_MAX ) / size_t( first.stride ) )
+            return fail( "Invalid stream layout " + stream.name );
+
+        if( update )
+        {
+            auto const it = streams.find( id );
+            if( it == streams.end() || it->second.name != stream.name )
+                return g::result::invalid_argument;
+            auto const & previous = it->second;
+            if( previous.capacity == stream.capacity &&
+                previous.buffers[ 0 ].layout == first.layout )
+                return g::result::ok;
+        }
+
+        stream.buffers[ 1 ] = first;
+        for( auto & buffer : stream.buffers )
+        {
+            GenVertexArrays( 1, &buffer.vao );
+            GenBuffers( 1, &buffer.vbo );
+            BindBuffer( GL_TRANSFORM_FEEDBACK_BUFFER, buffer.vbo );
+            BufferData( GL_TRANSFORM_FEEDBACK_BUFFER, GLsizeiptr( stream.capacity * buffer.stride ),
+                nullptr, GL_DYNAMIC_COPY );
+        }
+        BindBuffer( GL_TRANSFORM_FEEDBACK_BUFFER, 0 );
+        if( check( "Stream allocation" ) != g::result::ok )
+        {
+            destroy( stream );
+            return g::result::failed;
+        }
+        return install( obj, streams, std::move( stream ) );
+    }
+
     g::result upload( g::geometry_object_mtr_t const obj ) noexcept
     {
         geometry mesh;
         mesh.name = obj->name();
         auto const & vertices = obj->vertex_buffer();
         auto const & indices = obj->index_buffer();
-        auto const stride = vertices.get_layout_sib();
         // Dynamic geometry (e.g. ImGui) can be configured before its first update.
         if( ( vertices.get_num_elements() && !vertices.data() ) ||
-            vertices.get_num_elements() > INT_MAX || stride == 0 || stride > INT_MAX )
+            vertices.get_num_elements() > INT_MAX || !set_layout( mesh, vertices ) )
             return fail( "Invalid vertex buffer " + mesh.name );
 
         switch( obj->primitive_type() )
@@ -439,18 +545,7 @@ struct es3_backend::pimpl : es3_api
         }
 
         mesh.count = vertices.get_num_elements();
-        mesh.stride = GLsizei( stride );
-        size_t offset = 0;
-        vertices.for_each_layout_element( [ & ]( g::vertex_buffer_t::data_cref_t element )
-        {
-            if( element.type != g::type::tfloat || element.type_struct < g::type_struct::vec1 ||
-                element.type_struct > g::type_struct::vec4 )
-                return;
-            auto const count = g::size_of( element.type_struct );
-            mesh.layout.push_back( { element.va, GLint( count ), offset } );
-            offset += sizeof( GLfloat ) * count;
-        } );
-        if( offset != stride ) return fail( "Expected floating-point vertices " + mesh.name );
+        mesh.vertices = mesh.count;
 
         if( indices.get_num_elements() > 0 )
         {
@@ -743,8 +838,85 @@ struct es3_backend::pimpl : es3_api
         return install( obj, textures, std::move( tex ) );
     }
 
-    // A data buffer is a linear sequence of float4s, including multiple fields per record.
-    // Upload a partial last row separately so the driver never reads past the buffer.
+    void_t size_array( array_texture & tex, size_t const capacity ) const noexcept
+    {
+        auto const width =
+            std::min( size_t( max_texture_size ), std::max( capacity, size_t( 1 ) ) );
+        tex.width = GLsizei( width );
+        tex.height = GLsizei( std::max( size_t( 1 ), ( capacity + width - 1 ) / width ) );
+    }
+
+    // Both CPU arrays and streamout VBOs are linear sequences of float4s.
+    // Upload the partial last row separately to avoid reading past the source.
+    g::result write_array( array_texture & tex, size_t const count, void_cptr_t const data,
+        GLuint const unpack = 0 ) const noexcept
+    {
+        bool_t const allocate = !tex.id;
+        if( allocate )
+        {
+            GenTextures( 1, &tex.id );
+            if( !tex.id ) return fail( "Cannot allocate data texture" );
+        }
+
+        GLint previous = 0;
+        GetIntegerv( GL_TEXTURE_BINDING_2D, &previous );
+        BindTexture( GL_TEXTURE_2D, tex.id );
+        if( allocate )
+        {
+            TexStorage2D( GL_TEXTURE_2D, 1, GL_RGBA32F, tex.width, tex.height );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
+            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+        }
+
+        GLint previous_unpack = 0;
+        GetIntegerv( GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack );
+        if( GLuint( previous_unpack ) != unpack ) BindBuffer( GL_PIXEL_UNPACK_BUFFER, unpack );
+        auto const rows = GLsizei( count / tex.width );
+        auto const tail = GLsizei( count % tex.width );
+        if( rows )
+            TexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, tex.width, rows, GL_RGBA, GL_FLOAT, data );
+        if( tail )
+        {
+            auto const offset = ( count - tail ) * 4 * sizeof( GLfloat );
+            // With a pixel unpack buffer the pointer represents a byte offset.
+            auto const * const last = unpack ? reinterpret_cast< void_cptr_t >( offset )
+                                             : static_cast< GLubyte const * >( data ) + offset;
+            TexSubImage2D( GL_TEXTURE_2D, 0, 0, rows, tail, 1, GL_RGBA, GL_FLOAT, last );
+        }
+        if( GLuint( previous_unpack ) != unpack )
+            BindBuffer( GL_PIXEL_UNPACK_BUFFER, GLuint( previous_unpack ) );
+        BindTexture( GL_TEXTURE_2D, GLuint( previous ) );
+
+        if( check( "Data texture upload" ) == g::result::ok ) return g::result::ok;
+        if( allocate )
+        {
+            destroy( tex );
+            tex.id = 0;
+        }
+        return g::result::failed;
+    }
+
+    g::result refresh_view( size_t const id ) noexcept
+    {
+        auto const it = streams.find( id );
+        if( it == streams.end() ) return fail( "Stale stream sampler" );
+        auto & stream = it->second;
+        if( !stream.captured ) return fail( "Stream has no captured data " + stream.name );
+        if( !stream.dirty ) return g::result::ok;
+
+        auto const & source = stream.buffers[ stream.read ];
+        auto const fields = source.layout.size();
+        if( source.stride != GLsizei( fields * 4 * sizeof( GLfloat ) ) ||
+            stream.capacity > size_t( max_texture_size ) * max_texture_size / fields )
+            return fail( "Expected a float4 stream fitting a 2D texture " + stream.name );
+
+        if( !stream.view.id ) size_array( stream.view, stream.capacity * fields );
+        auto const result = write_array( stream.view, source.count * fields, nullptr, source.vbo );
+        if( result == g::result::ok ) stream.dirty = false;
+        return result;
+    }
+
+    // A record can contain multiple float4 fields.
     g::result upload( g::array_object_mtr_t const obj, bool_t const update ) noexcept
     {
         auto & buffer = obj->data_buffer();
@@ -767,58 +939,19 @@ struct es3_backend::pimpl : es3_api
             return fail( "Invalid array size for " + name );
 
         size_t const count = buffer.get_num_elements() * fields;
-        size_t const width = std::min( limit, std::max( count, size_t( 1 ) ) );
-        size_t const rows = count / width;
-        size_t const tail = count % width;
-        size_t const height = std::max( size_t( 1 ), rows + ( tail ? 1 : 0 ) );
-
         array_texture tex;
+        size_array( tex, count );
         if( update )
         {
             auto const it = arrays.find( obj->get_oid( bid ) );
             if( it == arrays.end() || it->second.name != name ) return g::result::invalid_argument;
-            auto const & current = it->second;
-            if( current.width == GLsizei( width ) && current.height == GLsizei( height ) )
-                tex.id = current.id;
+            auto & current = it->second;
+            if( current.width == tex.width && current.height == tex.height )
+                return write_array( current, count, buffer.data() );
         }
 
-        bool_t const allocate = !tex.id;
-        if( allocate )
-        {
-            tex.name = name;
-            tex.width = GLsizei( width );
-            tex.height = GLsizei( height );
-            GenTextures( 1, &tex.id );
-            if( !tex.id ) return fail( "Cannot allocate array " + name );
-        }
-
-        GLint previous = 0;
-        GetIntegerv( GL_TEXTURE_BINDING_2D, &previous );
-        BindTexture( GL_TEXTURE_2D, tex.id );
-        if( allocate )
-        {
-            TexStorage2D( GL_TEXTURE_2D, 1, GL_RGBA32F, tex.width, tex.height );
-            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-            TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-        }
-
-        if( rows )
-            TexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, GLsizei( width ), GLsizei( rows ), GL_RGBA,
-                GL_FLOAT, buffer.data() );
-        if( tail )
-        {
-            auto const * const data = static_cast< GLubyte const * >( buffer.data() );
-            TexSubImage2D( GL_TEXTURE_2D, 0, 0, GLint( rows ), GLsizei( tail ), 1, GL_RGBA,
-                GL_FLOAT, data + rows * width * 4 * sizeof( GLfloat ) );
-        }
-        BindTexture( GL_TEXTURE_2D, GLuint( previous ) );
-
-        if( check( "Array upload" ) != g::result::ok )
-        {
-            if( allocate ) destroy( tex );
-            return g::result::failed;
-        }
-        if( !allocate ) return g::result::ok;
+        tex.name = name;
+        if( write_array( tex, count, buffer.data() ) != g::result::ok ) return g::result::failed;
         return install( obj, arrays, std::move( tex ) );
     }
 
@@ -919,23 +1052,77 @@ struct es3_backend::pimpl : es3_api
         return true;
     }
 
+    bool_t bind_outputs( program & shader, g::shader_bindings_cref_t bindings ) const noexcept
+    {
+        motor::vector< GLchar const * > names;
+        bindings.for_each_vertex_output_binding(
+            [ & ]( size_t const, g::vertex_attribute const semantic, g::ctype const,
+                motor::string_in_t name )
+        {
+            names.push_back( name.c_str() );
+            shader.outputs.push_back( { semantic, 0, 0 } );
+        } );
+        if( names.empty() )
+        {
+            fail( "Missing streamout bindings for " + shader.name );
+            return false;
+        }
+
+        TransformFeedbackVaryings(
+            shader.id, GLsizei( names.size() ), names.data(), GL_INTERLEAVED_ATTRIBS );
+        return true;
+    }
+
+    bool_t reflect_outputs( program & shader ) const noexcept
+    {
+        size_t offset = 0;
+        for( size_t i = 0; i < shader.outputs.size(); ++i )
+        {
+            GLsizei size = 0;
+            GLenum type = 0;
+            GLchar name[ 1 ] = {};
+            GetTransformFeedbackVarying( shader.id, GLuint( i ), 1, nullptr, &size, &type, name );
+            auto & output = shader.outputs[ i ];
+            if( size != 1 || ( type != GL_FLOAT && type != GL_FLOAT_VEC2 && type != GL_FLOAT_VEC3 &&
+                                 type != GL_FLOAT_VEC4 ) )
+            {
+                fail( "Expected floating-point streamout values in " + shader.name );
+                return false;
+            }
+            output.components = type == GL_FLOAT ? 1 : GLint( type - GL_FLOAT_VEC2 ) + 2;
+            output.offset = offset;
+            offset += sizeof( GLfloat ) * output.components;
+        }
+        return true;
+    }
+
     g::result build( g::object_ptr_t const owner, g::shader_object_cref_t obj ) noexcept
     {
         g::shader_set_t set;
+        auto const mode = obj.get_streamout_mode();
+        bool_t const feedback = mode == g::streamout_mode::interleaved;
+        if( mode == g::streamout_mode::separate )
+            return fail( "Expected interleaved streamout " + obj.name() );
         if( !obj.shader_set( g::shader_api_type::glsles_3_0, set ) || !set.has_vertex_shader() ||
-            !set.has_pixel_shader() || set.has_geometry_shader() )
-            return fail( "Expected an ES3 vertex and pixel shader pair " + obj.name() );
+            ( !feedback && !set.has_pixel_shader() ) || set.has_geometry_shader() )
+            return fail( "Expected an ES 3.0 shader pair or vertex streamout " + obj.name() );
 
         program shader;
         shader.name = obj.name();
         shader.id = CreateProgram();
-        bool_t ok = shader.id && attach( shader, GL_VERTEX_SHADER, set.vertex_shader().code() ) &&
-                    attach( shader, GL_FRAGMENT_SHADER, set.pixel_shader().code() );
+        // ES requires a linked fragment shader even for a vertex-only capture.
+        shader.discard = !set.has_pixel_shader();
+        bool_t ok = shader.id && attach( shader, GL_VERTEX_SHADER, set.vertex_shader().code() );
+        if( ok )
+            ok = shader.discard
+                     ? attach( shader, GL_FRAGMENT_SHADER, "#version 300 es\nvoid main() {}" )
+                     : attach( shader, GL_FRAGMENT_SHADER, set.pixel_shader().code() );
+        if( ok && feedback ) ok = bind_outputs( shader, obj.shader_bindings() );
         if( ok )
         {
             LinkProgram( shader.id );
             ok = compiled( shader.id, true, shader.name + " link" ) &&
-                 reflect( shader, obj.shader_bindings() );
+                 reflect( shader, obj.shader_bindings() ) && reflect_outputs( shader );
         }
         if( check( "Program creation" ) != g::result::ok || !ok )
         {
@@ -997,7 +1184,16 @@ struct es3_backend::pimpl : es3_api
         g::variable_set_t defaults;
         collect_defaults( resolved.config, defaults );
         motor::msl::generator_t generator( std::move( resolved ) );
-        auto const code = generator.generate< motor::msl::essl::essl3_generator_t >();
+        auto code = generator.generate< motor::msl::essl::essl3_generator_t >();
+        // MSL names the desktop interface block. ES emits standalone varyings.
+        if( code.streamout != motor::msl::streamout_type::none )
+        {
+            for( auto & output : code.geometry_outs )
+            {
+                if( output.name.starts_with( "streamout." ) )
+                    output.name.erase( 0, sizeof( "streamout." ) - 1 );
+            }
+        }
         g::msl_bridge::create_by_api_type( g::shader_api_type::glsles_3_0, code, shader );
         auto const result = build( obj, shader );
         if( result != g::result::ok ) return result;
@@ -1014,9 +1210,8 @@ struct es3_backend::pimpl : es3_api
         render_detail_cref_t rd ) const noexcept
     {
         if( !active || ro == nullptr ) return g::result::invalid_argument;
-        if( rd.feed_from_streamout || rd.use_streamout_count || rd.ro_idx != 0 ||
-            rd.state_set != invalid_id || ro->get_num_streamout() )
-            return fail( "Unsupported render detail or streamout" );
+        if( rd.ro_idx != 0 || rd.state_set != invalid_id )
+            return fail( "Unsupported render detail" );
         if( rd.geo >= ro->get_num_geometry() ||
             rd.varset >= std::max( size_t( 1 ), ro->get_num_variable_sets() ) )
             return fail( "Invalid geometry or variable set index" );
@@ -1028,6 +1223,13 @@ struct es3_backend::pimpl : es3_api
         command.geometry_id = find_name( geometries, link.name );
         if( command.geometry_id == invalid_id ) return fail( "Missing geometry " + link.name );
         command.program_id = program_id;
+        if( rd.feed_from_streamout || rd.use_streamout_count )
+        {
+            if( !ro->has_streamout_link() ) return fail( "Missing input stream link" );
+            command.stream_id = find_name( streams, ro->get_streamout() );
+            if( command.stream_id == invalid_id )
+                return fail( "Missing input stream " + ro->get_streamout() );
+        }
 
         auto * const vs =
             ro->get_num_variable_sets() ? ro->borrow_variable_set( rd.varset ).vs : nullptr;
@@ -1039,17 +1241,28 @@ struct es3_backend::pimpl : es3_api
             {
                 auto const * const image = vs->find_texture_variable( u.name.c_str() );
                 auto const * const array = vs->find_array_variable( u.name.c_str() );
-                if( array && !array->get().name().empty() )
+                auto const * const stream = vs->find_streamout_variable( u.name.c_str() );
+                bool_t const has_image = image && !image->get().name().empty();
+                bool_t const has_array = array && !array->get().name().empty();
+                bool_t const has_stream = stream && !stream->get().name().empty();
+                if( has_image + has_array + has_stream > 1 )
+                    return fail( "Ambiguous sampler " + u.name );
+                if( has_stream )
                 {
-                    if( image && !image->get().name().empty() )
-                        return fail( "Ambiguous image and array binding " + u.name );
+                    value.stream_id = find_name( streams, stream->get().name() );
+                    if( value.stream_id == invalid_id )
+                        return fail( "Missing stream " + stream->get().name() );
+                    continue;
+                }
+                if( has_array )
+                {
                     value.array_id = find_name( arrays, array->get().name() );
                     if( value.array_id == invalid_id )
                         return fail( "Missing array " + array->get().name() );
                     continue;
                 }
 
-                if( !image ) return fail( "Missing sampler " + u.name );
+                if( !has_image ) return fail( "Missing sampler " + u.name );
                 value.texture_id = find_name( textures, image->get().name() );
                 if( value.texture_id == invalid_id )
                     return fail( "Missing texture " + image->get().name() );
@@ -1122,21 +1335,90 @@ struct es3_backend::pimpl : es3_api
         return prepare( command, obj, find_name( programs, iter->second ), rd );
     }
 
-    g::result execute( draw const & command, render_detail_cref_t rd ) const noexcept
+    // Each successful capture becomes the input to the next draw, even in the same frame.
+    bool_t capture( streamout & stream, bool_t const discard, GLenum const mode, GLint const start,
+        GLsizei const count ) const noexcept
+    {
+        auto & dst = stream.buffers[ 1 - stream.read ];
+        BindBufferBase( GL_TRANSFORM_FEEDBACK_BUFFER, 0, dst.vbo );
+        if( discard ) Enable( GL_RASTERIZER_DISCARD );
+        bool_t ok = check( "Bind streamout" ) == g::result::ok;
+        if( ok )
+        {
+            BeginTransformFeedback( mode );
+            ok = check( "Begin streamout" ) == g::result::ok;
+        }
+        if( ok )
+        {
+            DrawArrays( mode, start, count );
+            EndTransformFeedback();
+        }
+        if( discard ) Disable( GL_RASTERIZER_DISCARD );
+        BindBufferBase( GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0 );
+        if( check( "Capture vertices" ) != g::result::ok || !ok ) return false;
+
+        dst.mode = mode;
+        dst.count = size_t( count );
+        dst.vertices = dst.count;
+        stream.read = 1 - stream.read;
+        stream.captured = true;
+        stream.dirty = true;
+        return true;
+    }
+
+    g::result execute( draw const & command, render_detail_cref_t rd ) noexcept
     {
         if( !active || !command.ready ) return g::result::not_prepared;
         auto const p = programs.find( command.program_id );
         auto const m = geometries.find( command.geometry_id );
         if( p == programs.end() || m == geometries.end() ) return fail( "Stale draw" );
         auto const & shader = p->second;
-        auto const & mesh = m->second;
-        if( rd.start > mesh.count ||
-            ( rd.num_elems != invalid_id && rd.num_elems > mesh.count - rd.start ) )
+        // Resolve the read buffer here. A preceding execute may have just swapped it.
+        geometry const * input = &m->second;
+        size_t available = input->count;
+        if( rd.feed_from_streamout || rd.use_streamout_count )
+        {
+            auto const it = streams.find( command.stream_id );
+            if( it == streams.end() || !it->second.captured )
+                return fail( "Missing or uninitialized input stream" );
+
+            auto const & stream = it->second;
+            auto const & src = stream.buffers[ stream.read ];
+            if( rd.feed_from_streamout ) input = &src;
+            available = src.count;
+            if( available > input->vertices ) return fail( "Stream count exceeds vertex buffer" );
+        }
+        auto const & mesh = *input;
+        bool_t const indexed = mesh.ibo && !rd.use_streamout_count;
+        if( rd.start > available ||
+            ( rd.num_elems != invalid_id && rd.num_elems > available - rd.start ) )
             return fail( "Draw exceeds buffer " + mesh.name );
-        auto const count =
-            GLsizei( rd.num_elems == invalid_id ? mesh.count - rd.start : rd.num_elems );
+        auto count = GLsizei( rd.num_elems == invalid_id ? available - rd.start : rd.num_elems );
+
+        streamout * output = nullptr;
+        if( capture_target != invalid_id )
+        {
+            auto const it = streams.find( capture_target );
+            if( it == streams.end() ) return fail( "Stale streamout target" );
+            output = &it->second;
+            if( indexed ) return fail( "ES 3.0 cannot capture indexed draws" );
+            if( shader.outputs != output->buffers[ 0 ].layout )
+                return fail( "Incompatible streamout layout " + output->name );
+
+            // ES 3.0 has no geometry stage. Each complete input primitive emits
+            // exactly its own vertices, so no query or CPU readback is needed.
+            GLsizei const arity = mesh.mode == GL_TRIANGLES ? 3 : mesh.mode == GL_LINES ? 2 : 1;
+            count -= count % arity;
+            if( size_t( count ) > output->capacity )
+                return fail( "Streamout capacity exceeded " + output->name );
+        }
+        else if( shader.discard )
+            return fail( "Vertex-only shader requires an active streamout target" );
+
         for( auto const & val : command.values )
         {
+            if( val.stream_id != invalid_id && refresh_view( val.stream_id ) != g::result::ok )
+                return g::result::failed;
             if( val.array_id != invalid_id && arrays.find( val.array_id ) == arrays.end() )
                 return fail( "Stale array" );
             if( val.texture_id == invalid_id ) continue;
@@ -1194,9 +1476,12 @@ struct es3_backend::pimpl : es3_api
                 break;
             case GL_SAMPLER_2D:
                 ActiveTexture( GL_TEXTURE0 + unit );
-                BindTexture( GL_TEXTURE_2D, val.array_id != invalid_id
-                                                ? arrays.at( val.array_id ).id
-                                                : textures.at( val.texture_id ).id );
+                if( val.stream_id != invalid_id )
+                    BindTexture( GL_TEXTURE_2D, streams.at( val.stream_id ).view.id );
+                else if( val.array_id != invalid_id )
+                    BindTexture( GL_TEXTURE_2D, arrays.at( val.array_id ).id );
+                else
+                    BindTexture( GL_TEXTURE_2D, textures.at( val.texture_id ).id );
                 Uniform1i( u.location, unit++ );
                 break;
             default:
@@ -1206,7 +1491,9 @@ struct es3_backend::pimpl : es3_api
         }
         if( bound && check( "Bind draw" ) == g::result::ok )
         {
-            if( mesh.ibo )
+            if( output )
+                bound = capture( *output, shader.discard, mesh.mode, GLint( rd.start ), count );
+            else if( indexed )
                 DrawElements( mesh.mode, count, mesh.index_type,
                     reinterpret_cast< void_cptr_t >( rd.start * mesh.index_size ) );
             else
@@ -1362,7 +1649,7 @@ g::result es3_backend::configure( g::shader_object_mtr_t const obj ) noexcept
 g::result es3_backend::configure( g::render_object_mtr_t const obj ) noexcept
 {
     if( !valid() || !obj ) return g::result::invalid_argument;
-    if( obj->get_num_streamout() || obj->get_num_geometry() == 0 || obj->get_shader().empty() )
+    if( obj->get_num_geometry() == 0 || obj->get_shader().empty() )
         return fail( "Expected a render object linked to geometry and a shader" );
     return _pimpl->install( obj, _pimpl->renders, motor::string_t( obj->get_shader() ) );
 }
@@ -1505,35 +1792,56 @@ void_t es3_backend::render_begin( void_t ) noexcept
     if( !valid() ) return;
     _pimpl->stack.clear();
     _pimpl->stack.emplace_back( default_render_states() );
-    _pimpl->apply( _pimpl->stack.back(), false );
+
+    // As on GL4, clear the window once per frame. Keep the clear out of the
+    // state stack so restoring a state never erases a pass.
+    auto initial = _pimpl->stack.back();
+    initial.clear_s.ss.do_activate = true;
+    initial.clear_s.ss.do_color_clear = true;
+    initial.clear_s.ss.do_depth_clear = true;
+    _pimpl->apply( initial, _pimpl->target == invalid_id );
 }
 
 void_t es3_backend::render_end( void_t ) noexcept
 {
     _pimpl->stack.clear();
+    _pimpl->capture_target = invalid_id;
     if( valid() && _pimpl->target != invalid_id ) _pimpl->bind_framebuffer( invalid_id );
     _pimpl->frame.clear();
     _pimpl->cursor = 0;
 }
 
-g::result es3_backend::configure( g::streamout_object_mtr_t ) noexcept
+g::result es3_backend::configure( g::streamout_object_mtr_t const obj ) noexcept
 {
-    return fail( "streamout objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    return _pimpl->create_stream( obj, false );
 }
 
-g::result es3_backend::release( g::streamout_object_mtr_t ) noexcept
+g::result es3_backend::release( g::streamout_object_mtr_t const obj ) noexcept
 {
-    return fail( "streamout objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    if( _pimpl->capture_target == obj->get_oid( get_bid() ) ) _pimpl->capture_target = invalid_id;
+    return _pimpl->release( obj, _pimpl->streams );
 }
 
-g::result es3_backend::update( g::streamout_object_mtr_t ) noexcept
+g::result es3_backend::update( g::streamout_object_mtr_t const obj ) noexcept
 {
-    return fail( "streamout objects are not supported" );
+    if( !valid() || !obj ) return g::result::invalid_argument;
+    return _pimpl->create_stream( obj, true );
 }
 
-g::result es3_backend::use( g::streamout_object_mtr_t ) noexcept
+g::result es3_backend::use( g::streamout_object_mtr_t const obj ) noexcept
 {
-    return fail( "streamout objects are not supported" );
+    if( !valid() ) return g::result::invalid;
+    if( !obj ) return unuse( unuse_type::streamout );
+    auto const id = obj->get_oid( get_bid() );
+    if( !_pimpl->streams.contains( id ) )
+    {
+        _pimpl->capture_target = invalid_id;
+        return fail( "Streamout has not been configured: " + obj->name() );
+    }
+    _pimpl->capture_target = id;
+    return g::result::ok;
 }
 
 g::result es3_backend::configure( g::array_object_mtr_t const obj ) noexcept
@@ -1588,7 +1896,12 @@ g::result es3_backend::use( g::framebuffer_object_mtr_t const obj ) noexcept
 g::result es3_backend::unuse( unuse_type const type ) noexcept
 {
     if( !valid() ) return g::result::invalid;
-    if( type != unuse_type::framebuffer ) return fail( "streamout objects are not supported" );
+    if( type == unuse_type::streamout )
+    {
+        _pimpl->capture_target = invalid_id;
+        return g::result::ok;
+    }
+    if( type != unuse_type::framebuffer ) return g::result::invalid_argument;
     return _pimpl->bind_framebuffer( invalid_id );
 }
 } // namespace motor::platform::gen4
