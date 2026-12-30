@@ -278,9 +278,12 @@ bool_t app::carrier_update( void_t ) noexcept
                     if( d.fe == nullptr ) d.last_frame = true;
                 }
 
-                if( sv.resize_changed )
+                if( sv.resize_changed || sv.dpi_msg_changed )
                 {
-                    d.imgui->update( {(int_t)sv.resize_msg.w,(int_t)sv.resize_msg.h} ) ;
+                    // The listener retains the last size and DPI when it clears the flags.
+                    float_t const scale = float_t( sv.dpi_msg.dpi_x ) / 96.0f;
+                    d.imgui->update(
+                        { int_t( sv.resize_msg.w ), int_t( sv.resize_msg.h ), scale } );
                 }
 
                 // check if mouse is in tool window

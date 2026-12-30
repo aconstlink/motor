@@ -481,10 +481,18 @@ void_t frontend::render( motor::graphics::gen4::frontend_mtr_t fe ) noexcept
             
         }
     }
-                
+
+    // Project vertices in layout units. Only viewport and scissor use physical pixels.
+    auto const display_size = draw_data->DisplaySize;
+    if( display_size.x <= 0.0f || display_size.y <= 0.0f )
+    {
+        ImGui::SetCurrentContext( old_ctx );
+        return;
+    }
+
     // Include varsets created by this frame's atlas requests.
-    auto const proj = motor::math::m3d::orthographic<float_t>::create(
-        float_t(_width), float_t(_height), 0.0f, .1f ) ;
+    auto const proj = motor::math::m3d::orthographic< float_t >::create(
+        display_size.x, display_size.y, 0.0f, .1f );
     for( auto * vars : _vars )
         vars->data_variable<motor::math::mat4f_t>( "u_proj" )->set( proj ) ;
 
@@ -499,15 +507,11 @@ void_t frontend::render( motor::graphics::gen4::frontend_mtr_t fe ) noexcept
         _texture_added = false ;
     }
 
-    // Avoid rendering when minimized, scale coordinates for retina displays (screen coordinates != framebuffer coordinates)
-    int_t const fb_width = ( int_t ) ( draw_data->DisplaySize.x * draw_data->FramebufferScale.x );
-    int_t const fb_height = ( int_t ) ( draw_data->DisplaySize.y * draw_data->FramebufferScale.y );
-    if( fb_width <= 0 || fb_height <= 0 )
-        return;
-
-    // Will project scissor/clipping rectangles into framebuffer space
-    ImVec2 clip_off = draw_data->DisplayPos;         // (0,0) unless using multi-viewports
-    ImVec2 clip_scale = draw_data->FramebufferScale; // (1,1) unless using retina display which are often (2,2)
+    // Use the exact client dimensions even at fractional display scales.
+    float_t const fb_width = float_t( _width );
+    float_t const fb_height = float_t( _height );
+    ImVec2 const clip_off = draw_data->DisplayPos;
+    ImVec2 const clip_scale = draw_data->FramebufferScale;
 
     {
         size_t size = 0 ;
@@ -570,8 +574,9 @@ void_t frontend::render( motor::graphics::gen4::frontend_mtr_t fe ) noexcept
                     ImDrawVert const& imvert = cmd_list->VtxBuffer.Data[ i ] ;
                     auto const c = ImGui::ColorConvertU32ToFloat4( imvert.col ) ;
 
-                    array[ vb_off + i ].pos = motor::math::vec2f_t(
-                        imvert.pos.x - _width * 0.5f, -imvert.pos.y + _height * 0.5f ) ;
+                    array[ vb_off + i ].pos =
+                        motor::math::vec2f_t( imvert.pos.x - clip_off.x - display_size.x * 0.5f,
+                            display_size.y * 0.5f - ( imvert.pos.y - clip_off.y ) );
                     array[ vb_off + i ].uv = motor::math::vec2f_t( imvert.uv.x, imvert.uv.y ) ;
                     array[ vb_off + i ].color = motor::math::vec4f_t( c.x, c.y, c.z, c.w ) ;
                 }
@@ -672,18 +677,22 @@ void_t frontend::render( motor::graphics::gen4::frontend_mtr_t fe ) noexcept
                 _texture_added = false ;
             }
 
-            if( clip_rect.x < fb_width && clip_rect.y < fb_height && clip_rect.z >= 0.0f && clip_rect.w >= 0.0f )
+            // Clamp edges before converting to the unsigned bottom-left scissor.
+            auto const left = uint_t( std::clamp( clip_rect.x, 0.0f, fb_width ) );
+            auto const top = uint_t( std::clamp( clip_rect.y, 0.0f, fb_height ) );
+            auto const right = uint_t( std::clamp( clip_rect.z, 0.0f, fb_width ) );
+            auto const bottom = uint_t( std::clamp( clip_rect.w, 0.0f, fb_height ) );
+            if( left < right && top < bottom )
             {
                 // change scissor
                 {
                     _rs->access_render_state( rs_id,
-                        [&] ( motor::graphics::render_state_sets_ref_t sets )
+                        [ & ]( motor::graphics::render_state_sets_ref_t sets )
                     {
-                        sets.scissor_s.ss.rect = motor::math::vec4ui_t( 
-                            ( uint_t ) clip_rect.x, ( uint_t ) ( fb_height - clip_rect.w ), 
-                            ( uint_t ) ( clip_rect.z - clip_rect.x ), ( uint_t ) ( clip_rect.w - clip_rect.y ) ) ;
+                        sets.scissor_s.ss.rect = motor::math::vec4ui_t(
+                            left, _height - bottom, right - left, bottom - top );
                         return false ;
-                    } ) ;
+                    } );
                 }
 
                 {
@@ -810,9 +819,14 @@ void_t frontend::update( window_data_cref_t data ) noexcept
     ImGui::SetCurrentContext( _ctx ) ;
 
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2( ( float_t ) data.width, ( float_t ) data.height );
-    _width = data.width ;
-    _height = data.height ;
+    _width = data.width;
+    _height = data.height;
+
+    // ImGui uses the framebuffer scale as its font rasterization density.
+    // Normalized mouse coordinates below already map to this logical display.
+    float_t const scale = data.framebuffer_scale > 0.0f ? data.framebuffer_scale : 1.0f;
+    io.DisplayFramebufferScale = ImVec2( scale, scale );
+    io.DisplaySize = ImVec2( float_t( _width ) / scale, float_t( _height ) / scale );
 
     ImGui::SetCurrentContext( old_ctx ) ;
 }

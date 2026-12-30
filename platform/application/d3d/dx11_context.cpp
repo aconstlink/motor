@@ -142,6 +142,8 @@ motor::platform::result dx11_context::swap( void_t ) noexcept
             _pRenderTargetView = nullptr ;
             _pDepthStencilView->Release() ;
             _pDepthStencilView = nullptr ;
+            _pDepthStencil->Release();
+            _pDepthStencil = nullptr;
 
             HRESULT hr;
             // Preserve the existing buffer count and format.

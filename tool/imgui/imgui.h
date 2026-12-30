@@ -81,6 +81,8 @@ class MOTOR_TOOL_API frontend
     {
         int_t width;
         int_t height;
+        // Pixels per ImGui layout unit. Width and height are framebuffer pixels.
+        float_t framebuffer_scale = 1.0f;
     };
     motor_typedef( window_data );
 

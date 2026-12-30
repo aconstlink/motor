@@ -33,6 +33,8 @@ struct window_info
 
     bool_t show = true;
 
+    // Win32 opt-in. Initial windowed w/h and ImGui layout use 96-DPI units.
+    // Position and resize messages continue to use native client pixels.
     bool_t dpi_aware = false;
 
     motor::application::graphics_generation gen =
