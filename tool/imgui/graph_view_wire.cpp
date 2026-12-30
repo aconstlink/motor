@@ -1,13 +1,20 @@
-
+// SPDX-FileCopyrightText: 2023-2026 Alex Link
+// SPDX-License-Identifier: MIT
 
 #include "graph_view_wire.h"
 
 #include <motor/log/global.h>
+#include <algorithm>
 
 using namespace motor::tool::imgui;
 
-namespace internal
+namespace
 {
+constexpr float_t row_spacing = 80.0f;
+constexpr float_t column_gap = 80.0f;
+constexpr float_t min_width = 100.0f;
+constexpr float_t node_height = 50.0f;
+
 static const ImColor node_colors[] = {
     ImColor( 76, 145, 133 ),  // Jade
     ImColor( 94, 139, 196 ),  // Kornblumenblau
@@ -21,118 +28,227 @@ static ImColor get_color( size_t const idx ) noexcept
 {
     return node_colors[ idx % num_colors ];
 }
-} // namespace internal
 
-//******************************************************************
-graph_view_wire::graph_view_wire( void_t ) noexcept {}
+using indices = motor::vector< size_t >;
 
-//******************************************************************
-graph_view_wire::graph_view_wire( this_rref_t rhv ) noexcept
-    : _tb_results( std::move( rhv._tb_results ) ), _nodes( std::move( rhv._nodes ) ),
-      _links( std::move( rhv._links ) )
+struct layout_node
 {
+    indices inputs;
+    indices outputs;
+    size_t column = 0;
+    float_t row = 0.0f;
+    size_t viewer_id = 0;
+};
+
+using layout_nodes = motor::vector< layout_node >;
+
+// Fit each column to its preferred rows with one row of clearance. Subtracting
+// the row index turns overlaps into decreasing runs. Pool adjacent runs until
+// their centers are ordered, then restore the spacing.
+void_t separate( layout_nodes & nodes, indices const & column )
+{
+    if( column.size() < 2 ) return;
+
+    struct block
+    {
+        float_t center;
+        size_t count;
+    };
+    motor::vector< block > blocks;
+    blocks.reserve( column.size() );
+    for( size_t i = 0; i < column.size(); ++i )
+    {
+        block next{ nodes[ column[ i ] ].row - float_t( i ), 1 };
+        while( !blocks.empty() && blocks.back().center > next.center )
+        {
+            auto const prev = blocks.back();
+            blocks.pop_back();
+            next.center =
+                ( prev.center * float_t( prev.count ) + next.center * float_t( next.count ) ) /
+                float_t( prev.count + next.count );
+            next.count += prev.count;
+        }
+        blocks.emplace_back( next );
+    }
+
+    size_t i = 0;
+    for( auto const & b : blocks )
+    {
+        for( size_t j = 0; j < b.count; ++j, ++i )
+            nodes[ column[ i ] ].row = b.center + float_t( i );
+    }
 }
 
-//******************************************************************
-graph_view_wire::~graph_view_wire( void_t ) noexcept {}
-
-//******************************************************************
-void_t graph_view_wire::build(
-    motor::tool::imgui::graph_viewer_ref_t gv, motor::wire::inode_mtr_t start_node, motor::math::vec2f_t const offset ) noexcept
+void_t arrange_rows( layout_nodes & nodes, motor::vector< indices > & columns )
 {
+    auto const align = [ & ]( indices & column, bool_t const backward, bool_t const order )
     {
-        motor::wire::inode::tier_builder_t tb;
-
-        tb.build( start_node, _tb_results );
-
-        if( _tb_results.has_cylce ) motor::log::global_t::status( "graph has a cycle." );
-        assert( _tb_results.has_cylce == false );
-    }
-
-    {
-        _num_columns = _tb_results.tiers.size();
-    }
-
-    {
-        motor::hash_map< motor::wire::inode_mtr_t, size_t > nodes_to_ids;
-
-        size_t const num_nodes = _tb_results.num_nodes;
-
-        auto const start = offset;
-        auto const size = motor::math::vec2f_t( 100.0f, 50.0f );
-
-        // visualize tasks and collect info
+        for( size_t const id : column )
         {
-            uint_t column = 0;
-            for( auto & tier : _tb_results.tiers )
+            auto & n = nodes[ id ];
+            auto const & adjacent = backward ? n.outputs : n.inputs;
+            if( adjacent.empty() ) continue;
+
+            // Prefer a branch's own row to a shared hub. A short branch
+            // between a split and a join has no other anchor, so let it
+            // follow both hubs and make room for its siblings below.
+            auto const & first = nodes[ adjacent.front() ];
+            if( !order && adjacent.size() == 1 &&
+                ( backward ? first.inputs : first.outputs ).size() > 1 )
             {
-                uint_t row = 0;
-                for( auto * n : tier.nodes )
-                {
-                    size_t const nid = gv.add_node( { .title = n->name(),
-                        .pos = start + motor::math::vec2f_t{ float_t( column ), float_t( row ) } *
-                                           size * 2.0f,
-                        .size = size,
-                        .header_color = internal::get_color( column ) } );
-
-                    _nodes.emplace_back( this_t::node{
-                        .id = nid, .matrix_pos = motor::math::vec2ui_t( column, row ) } );
-
-                    nodes_to_ids[ n ] = nid;
-                    ++row;
-                }
-                ++column;
+                auto const & opposite = backward ? n.inputs : n.outputs;
+                if( opposite.size() != 1 ) continue;
+                auto const & other = nodes[ opposite.front() ];
+                if( ( backward ? other.outputs : other.inputs ).size() == 1 ) continue;
             }
+
+            float_t low = first.row;
+            float_t high = first.row;
+            for( size_t const other : adjacent )
+            {
+                low = std::min( low, nodes[ other ].row );
+                high = std::max( high, nodes[ other ].row );
+            }
+            n.row = ( low + high ) * 0.5f;
         }
 
-        // link all tasks
+        if( order )
         {
-            int_t link_id = 0;
-            motor::wire::inode::tier_builder_t::output_slot_walk( _tb_results,
-                [ & ]( motor::wire::inode_mtr_t n_in, motor::wire::inode::nodes_in_t outputs )
-            {
-                size_t const tid = nodes_to_ids[ n_in ];
+            std::stable_sort( column.begin(), column.end(), [ & ]( size_t const a, size_t const b )
+            { return nodes[ a ].row < nodes[ b ].row; } );
+        }
+        separate( nodes, column );
+    };
 
-                for( auto * n : outputs )
-                {
-                    size_t const oid = nodes_to_ids[ n ];
+    // Group siblings once. Relax in both directions so a deep split also
+    // moves its ancestors and a merge stays centered on the incoming paths.
+    for( auto i = columns.rbegin(); i != columns.rend(); ++i ) align( *i, true, true );
+    for( size_t pass = 0; pass < 4; ++pass )
+    {
+        for( auto & column : columns ) align( column, false, false );
+        for( auto i = columns.rbegin(); i != columns.rend(); ++i ) align( *i, true, false );
+    }
+}
+} // namespace
 
-                    int_t const out_id = num_nodes + tid * 2 + 1;
-                    int_t const in_id = num_nodes + oid * 2 + 0;
+graph_view_wire::graph_view_wire( void_t ) noexcept = default;
+graph_view_wire::graph_view_wire( this_rref_t rhv ) noexcept = default;
+graph_view_wire::~graph_view_wire( void_t ) noexcept = default;
 
-                    _links.emplace_back( this_t::link{ tid, oid } );
-                }
-            } );
+void_t graph_view_wire::build( graph_viewer_ref_t gv, motor::wire::inode_mtr_t start_node,
+    motor::math::vec2f_t const offset ) noexcept
+{
+    using builder = motor::wire::inode::tier_builder_t;
+    builder::build_result_t result;
+    builder::build( start_node, result );
+    if( result.has_cylce ) motor::log::global_t::status( "graph has a cycle." );
+    assert( !result.has_cylce );
+
+    layout_nodes nodes( result.num_nodes );
+    motor::hash_map< motor::wire::inode_mtr_t, size_t > ids;
+    for( auto const & tier : result.tiers )
+    {
+        for( auto * n : tier.nodes ) ids.emplace( n, ids.size() );
+    }
+
+    // Tier traversal is topological, but two connected nodes can be accepted
+    // in the same tier. Always leave a full visual column for each edge.
+    builder::output_slot_walk( result,
+        [ & ]( motor::wire::inode_mtr_t from, motor::wire::inode::nodes_in_t outputs )
+    {
+        size_t const i = ids.at( from );
+        for( auto * to : outputs )
+        {
+            auto const found = ids.find( to );
+            if( found == ids.end() ) continue;
+            size_t const j = found->second;
+            nodes[ i ].outputs.emplace_back( j );
+            nodes[ j ].inputs.emplace_back( i );
+            nodes[ j ].column = std::max( nodes[ j ].column, nodes[ i ].column + 1 );
+        }
+    } );
+
+    _columns.clear();
+    for( size_t i = 0; i < nodes.size(); ++i )
+    {
+        auto & n = nodes[ i ];
+        if( n.column >= _columns.size() ) _columns.resize( n.column + 1 );
+        auto & column = _columns[ n.column ];
+        n.row = float_t( column.size() );
+        column.emplace_back( i );
+    }
+    arrange_rows( nodes, _columns );
+
+    // Keep the requested origin at the start node. Duplicate names are common
+    // after import, so the layout and links use node identity throughout.
+    for( auto const & tier : result.tiers )
+    {
+        for( auto * n : tier.nodes )
+        {
+            auto & entry = nodes[ ids.at( n ) ];
+            float_t const y = ( entry.row - nodes.front().row ) * row_spacing;
+            entry.viewer_id = gv.add_node( { .title = n->name(),
+                .pos = offset + motor::math::vec2f_t( 0.0f, y ),
+                .size = { min_width, node_height },
+                .header_color = get_color( entry.column ) } );
         }
     }
 
-    _inital_set = false;
+    for( auto const & n : nodes )
+    {
+        for( size_t const to : n.outputs )
+            _links.emplace_back( link{ n.viewer_id, nodes[ to ].viewer_id } );
+    }
+    for( auto & column : _columns )
+    {
+        for( auto & id : column ) id = nodes[ id ].viewer_id;
+    }
+    this_t::place_columns( gv, false );
 }
 
-//*******************************************************
-void_t graph_view_wire::visualize( motor::tool::imgui::graph_viewer_ref_t gv ) noexcept
+void_t graph_view_wire::place_columns( graph_viewer_ref_t gv, bool_t const measure ) noexcept
 {
-    // draw links here
-    for( auto & l : _links )
+    if( _columns.empty() || _columns.front().front() >= gv._nodes.size() ) return;
+    float_t x = gv._nodes[ _columns.front().front() ].bottom_left.x();
+    for( auto const & column : _columns )
     {
+        float_t widest = 0.0f;
+        for( size_t const id : column )
+        {
+            if( id >= gv._nodes.size() || !gv._nodes[ id ].used ) continue;
+            auto & n = gv._nodes[ id ];
+            // build() can run before ImGui has a context. Supply provisional
+            // bounds for callers that fit the canvas before the first draw.
+            float_t const width =
+                measure ? n.measure_title( *gv._can )
+                        : float_t( n.title.size() ) * 10.0f + 2.0f * graph_viewer::title_padding;
+            n.bottom_left.x( x );
+            n.top_right.x( x + std::max( min_width, width ) );
+            widest = std::max( widest, n.size().x() );
+        }
+        x += widest + column_gap;
+    }
+}
 
-        motor::tool::imgui::graph_viewer_t::link_info li{
-            .node_id_from = l.from, .node_id_to = l.to };
-
-        gv.draw_link( li );
+void_t graph_view_wire::visualize( graph_viewer_ref_t gv ) noexcept
+{
+    // Resolve the actual font metrics before drawing links. Subsequent
+    // frames use the user-edited positions, even after panning or zooming.
+    if( !_columns.empty() )
+    {
+        this_t::place_columns( gv, true );
+        _columns.clear();
+    }
+    for( auto const & l : _links )
+    {
+        gv.draw_link( { .node_id_from = l.from, .node_id_to = l.to } );
     }
     gv.draw_all_nodes();
 }
 
-//*******************************************************
-void_t graph_view_wire::clear( motor::tool::imgui::graph_viewer_ref_t gv ) noexcept 
+void_t graph_view_wire::clear( graph_viewer_ref_t gv ) noexcept
 {
-    _nodes.clear() ;
+    _columns.clear();
     _links.clear();
-    _tb_results = {} ;
-
-    _inital_set = false ;
-    _num_columns = 0 ;
-
-    gv.clear() ;
+    gv.clear();
 }

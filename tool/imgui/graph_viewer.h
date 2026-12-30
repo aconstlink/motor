@@ -32,6 +32,12 @@ class MOTOR_TOOL_API graph_viewer
 
   private:
 
+    friend class graph_view_wire;
+
+    static constexpr float_t header_height = 24.0f;
+    static constexpr int_t title_height = int_t( header_height * 0.8f );
+    static constexpr float_t title_padding = 8.0f;
+
     struct node_entry
     {
         bool_t used = false;
@@ -49,6 +55,12 @@ class MOTOR_TOOL_API graph_viewer
         ImColor border_color = ImColor( 1.0f, 1.0f, 1.0f, 1.0f );
 
         motor::math::vec2f_t title_size;
+
+        float_t measure_title( canvas2d_t & canvas ) noexcept
+        {
+            title_size = canvas.measure_text_size( title.c_str(), float_t( title_height ) );
+            return title_size.x() + 2.0f * title_padding;
+        }
 
         motor::math::vec2f_t size( void_t ) const noexcept
         {

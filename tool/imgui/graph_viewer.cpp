@@ -185,41 +185,31 @@ bool_t graph_viewer::draw_node( size_t const idx ) noexcept
 
     auto & n = _nodes[ idx ];
 
-    float_t const font_scale = 0.8f;
-    float_t const header_h = 24.0f; //_header_height * _zoom;
-
-    int_t const font_height = int_t( std::floor( header_h * font_scale ) );
-    auto const title_size = _can->measure_text_size( n.title.c_str(), float_t( font_height ) );
     auto size = n.size();
-
-    float_t const pad = 8.0f;
-
-    size.x( std::max( size.x(), title_size.x() + 2.0f * pad ) );
-
+    size.x( std::max( size.x(), n.measure_title( *_can ) ) );
     n.top_right = n.bottom_left + size;
-    n.title_size = title_size;
 
     auto const pos = n.bottom_left;
 
     // size = abs( bottom_left - top_right )
-    float_t const body_h = size.y() - header_h;
+    float_t const body_h = size.y() - header_height;
 
     float_t const radius = 6.0f;
 
     // draw header
-    _can->draw_rect_filled( { { pos.x(), pos.y() + body_h }, { size.x(), header_h }, n.header_color,
-        6.0f, ImDrawFlags_RoundTop } );
+    _can->draw_rect_filled( { { pos.x(), pos.y() + body_h }, { size.x(), header_height },
+        n.header_color, 6.0f, ImDrawFlags_RoundTop } );
 
     // draw body
     _can->draw_rect_filled(
         { pos, { size.x(), body_h }, n.body_color, radius, ImDrawFlags_RoundBottom } );
 
     _can->push_clip_rect(
-        { .pos = pos + motor::math::vec2f_t( pad, body_h ), .size = n.title_size } );
+        { .pos = pos + motor::math::vec2f_t( title_padding, body_h ), .size = n.title_size } );
 
     _can->draw_text( { .title = n.title.c_str(),
-        .pos = pos + motor::math::vec2f_t( pad, body_h ),
-        .font_height = font_height,
+        .pos = pos + motor::math::vec2f_t( title_padding, body_h ),
+        .font_height = title_height,
         .color = n.text_color } );
 
     _can->pop_clip_rect();
@@ -247,7 +237,9 @@ void_t graph_viewer::draw_link( link_info const & li ) noexcept
     auto const a = this_t::exec_pin_position( { li.node_id_from, this_t::exec_pin::out } );
     auto const b = this_t::exec_pin_position( { li.node_id_to, this_t::exec_pin::in } );
 
-    float_t const bend = ( b - a ).length() * 1.0f / 4.0f;
+    // Keep forward links inside the gap even on a tall fan-out.
+    float_t const reach = ( b - a ).length() * 0.25f;
+    float_t const bend = b.x() > a.x() ? std::min( reach, ( b.x() - a.x() ) * 0.5f ) : reach;
 
     _can->draw_bezier_curve(
         { { a, { a.x() + bend, a.y() }, { b.x() - bend, b.y() }, b }, li.color, 2.0f } );
@@ -260,5 +252,5 @@ motor::math::vec2f_t graph_viewer::exec_pin_position( this_t::exec_pin_info cons
     auto const p1 = _nodes[ ifo.node_id ].bottom_left;
 
     auto const pos = ifo.pin == exec_pin::out ? p0 : motor::math::vec2f_t{ p1.x(), p0.y() };
-    return pos + motor::math::vec2f_t( 0.0f, -0.5f * 24.0f /*header height*/ );
+    return pos + motor::math::vec2f_t( 0.0f, -0.5f * header_height );
 }
