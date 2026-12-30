@@ -159,32 +159,30 @@ void_t tri_render_3d::init( motor::string_cref_t name ) noexcept
 
         // shaders : es 3.0
         {
-            motor::graphics::shader_set_t ss = motor::graphics::shader_set_t().
-
-                set_vertex_shader( motor::graphics::shader_t( R"(
-                    #version 320 es
-                    precision mediump samplerBuffer ;
+            motor::graphics::shader_set_t ss;
+            ss.set_vertex_shader( motor::graphics::shader_t( R"(
+                    #version 300 es
 
                     in vec3 in_pos ;
                     out vec4 var_col ;
                     uniform mat4 u_proj ;
                     uniform mat4 u_view ;
                     uniform mat4 u_world ;
-                    uniform samplerBuffer u_data ;
-                    uniform int u_offset ;
+                    uniform highp sampler2D u_data ;
 
                     void main()
                     {
-                        // glDrawArrays adds starting index to gl_VertexID
-                        int idx = (gl_VertexID) / 3 ;
-                        var_col = texelFetch( u_data, idx ) ;
+                        // gl_VertexID already includes the first vertex of the draw.
+                        int idx = gl_VertexID / 3 ;
+                        int width = textureSize( u_data, 0 ).x ;
+                        var_col = texelFetch( u_data, ivec2( idx % width, idx / width ), 0 ) ;
 
                         vec4 pos = vec4( in_pos, 1.0 )  ;
                         gl_Position = u_proj * u_view * u_world * pos ;
-                    } )" ) ).
+                    } )" ) );
 
-                set_pixel_shader( motor::graphics::shader_t( R"(
-                    #version 320 es
+            ss.set_pixel_shader( motor::graphics::shader_t( R"(
+                    #version 300 es
                     precision mediump float ;
                     in vec4 var_col ;
                     layout(location = 0 ) out vec4 out_color ;
@@ -192,9 +190,9 @@ void_t tri_render_3d::init( motor::string_cref_t name ) noexcept
                     void main()
                     {    
                         out_color = var_col ;
-                    })" ) ) ;
+                    })" ) );
 
-            sc.insert( motor::graphics::shader_api_type::glsles_3_0, std::move( ss ) ) ;
+            sc.insert( motor::graphics::shader_api_type::glsles_3_0, std::move( ss ) );
         }
 
         // shaders : hlsl 11(5.0)

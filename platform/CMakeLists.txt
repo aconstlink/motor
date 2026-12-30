@@ -97,13 +97,6 @@ list( APPEND sources
     "graphics/gl4/gl4_support_thread.hpp"
 )
 endif()
-if( MOTOR_GRAPHICS_OPENGLES )
-list( APPEND sources_ 
-    "graphics/gl/es3.h"
-    "graphics/gl/es3.cpp"
-    "graphics/gl/es_context.h"
-)
-endif()
 if( MOTOR_GRAPHICS_DIRECT3D )
 list( APPEND sources 
     "graphics/d3d11/d3d11.h"
@@ -147,13 +140,13 @@ if( MOTOR_GRAPHICS_GLX AND TARGET OpenGL::GL )
       "application/glx/glx_context_gl.cpp" )
 endif()
 
-if( MOTOR_GRAPHICS_EGL )
-
-    list( APPEND sources_
-      "platform/egl/egl_window.h"
-      "platform/egl/egl_window.cpp"
-      "platform/egl/egl_context.h"
-      "platform/egl/egl_context.cpp" )
+# Win32 loads ANGLE at runtime when an ES 3 window is requested.
+if( MOTOR_WINDOW_SYSTEM_WIN32 AND TARGET gl_headers )
+    list( APPEND sources
+      "graphics/gl/es3.h"
+      "graphics/gl/es3.cpp"
+      "application/egl/egl_context.h"
+      "application/egl/egl_context.cpp" )
 endif()
 
 if( MOTOR_WINDOW_SYSTEM_WIN32 )
@@ -224,10 +217,16 @@ target_link_libraries( ${cur_lib_name}
   PRIVATE ct_motor_graphics_all
     )
 
+if( MOTOR_WINDOW_SYSTEM_WIN32 AND TARGET gl_headers )
+    target_compile_definitions( ${cur_lib_name} PRIVATE MOTOR_GRAPHICS_ANGLE )
+endif()
+
+if( TARGET motor::ogl OR ( MOTOR_WINDOW_SYSTEM_WIN32 AND TARGET gl_headers ) )
+    target_link_libraries( ${cur_lib_name} PRIVATE gl_headers )
+endif()
+
 if( TARGET motor::ogl )
-    target_link_libraries( ${cur_lib_name} 
-      PRIVATE gl_headers
-      PRIVATE motor::ogl )
+    target_link_libraries( ${cur_lib_name} PRIVATE motor::ogl )
 endif()
 
 # @todo need to check this out once more
@@ -264,4 +263,3 @@ endif()
 
 install_headers( "${sources}" "include/${PROJECT_NAME}/${cur_lib_name}" )
 install_library( ${cur_lib_name} ${PROJECT_NAME}-targets )
-

@@ -13,6 +13,11 @@
 #include "../wgl/wgl_context.h"
 #endif
 
+#if MOTOR_GRAPHICS_ANGLE
+#include "../egl/egl_context.h"
+#include <optional>
+#endif
+
 #if MOTOR_GRAPHICS_DIRECT3D
 #include "../d3d/dx11_context.h"
 #endif
@@ -32,38 +37,38 @@ using namespace motor::platform::win32;
 
 namespace
 {
-    bool set_client_size( HWND const hwnd, int const x, int const y,
-        int const width, int const height, UINT const flags ) noexcept
+bool set_client_size( HWND const hwnd, int const x, int const y, int const width, int const height,
+    UINT const flags ) noexcept
+{
+    RECT rect = { 0, 0, width, height };
+    if( ( flags & SWP_NOSIZE ) == 0 )
     {
-        RECT rect = { 0, 0, width, height };
-        if( ( flags & SWP_NOSIZE ) == 0 )
-        {
-            DWORD const style = DWORD( GetWindowLongPtr( hwnd, GWL_STYLE ) );
-            DWORD const ex_style = DWORD( GetWindowLongPtr( hwnd, GWL_EXSTYLE ) );
-            BOOL const menu = GetMenu( hwnd ) != nullptr;
+        DWORD const style = DWORD( GetWindowLongPtr( hwnd, GWL_STYLE ) );
+        DWORD const ex_style = DWORD( GetWindowLongPtr( hwnd, GWL_EXSTYLE ) );
+        BOOL const menu = GetMenu( hwnd ) != nullptr;
 
-            // Keep older Windows targets working while using the window's DPI when available.
-            using get_dpi_t = UINT ( WINAPI * )( HWND );
-            using adjust_rect_t = BOOL ( WINAPI * )( LPRECT, DWORD, BOOL, DWORD, UINT );
-            static auto const get_dpi = reinterpret_cast< get_dpi_t >(
-                GetProcAddress( GetModuleHandleW( L"user32.dll" ), "GetDpiForWindow" ) );
-            static auto const adjust_rect = reinterpret_cast< adjust_rect_t >(
-                GetProcAddress( GetModuleHandleW( L"user32.dll" ), "AdjustWindowRectExForDpi" ) );
-            BOOL const adjusted = get_dpi && adjust_rect ?
-                adjust_rect( &rect, style, menu, ex_style, get_dpi( hwnd ) ) :
-                AdjustWindowRectEx( &rect, style, menu, ex_style );
-            if( motor::log::global_t::error( !adjusted,
-                "[win32_carrier] : Could not calculate window size from client size" ) ) return false;
-        }
-
-        // An explicit client size may exceed the desktop's default tracking limits.
-        UINT const size_flags = ( flags & SWP_NOSIZE ) == 0 ? SWP_NOSENDCHANGING : 0;
-        return !motor::log::global_t::error(
-            !SetWindowPos( hwnd, nullptr, x, y, rect.right - rect.left,
-                rect.bottom - rect.top, flags | size_flags ),
-            "[win32_carrier] : Could not set client size" );
+        // Keep older Windows targets working while using the window's DPI when available.
+        using get_dpi_t = UINT( WINAPI * )( HWND );
+        using adjust_rect_t = BOOL( WINAPI * )( LPRECT, DWORD, BOOL, DWORD, UINT );
+        static auto const get_dpi = reinterpret_cast< get_dpi_t >(
+            GetProcAddress( GetModuleHandleW( L"user32.dll" ), "GetDpiForWindow" ) );
+        static auto const adjust_rect = reinterpret_cast< adjust_rect_t >(
+            GetProcAddress( GetModuleHandleW( L"user32.dll" ), "AdjustWindowRectExForDpi" ) );
+        BOOL const adjusted = get_dpi && adjust_rect
+                                  ? adjust_rect( &rect, style, menu, ex_style, get_dpi( hwnd ) )
+                                  : AdjustWindowRectEx( &rect, style, menu, ex_style );
+        if( motor::log::global_t::error(
+                !adjusted, "[win32_carrier] : Could not calculate window size from client size" ) )
+            return false;
     }
+
+    // An explicit client size may exceed the desktop's default tracking limits.
+    UINT const size_flags = ( flags & SWP_NOSIZE ) == 0 ? SWP_NOSENDCHANGING : 0;
+    return !motor::log::global_t::error( !SetWindowPos( hwnd, nullptr, x, y, rect.right - rect.left,
+                                             rect.bottom - rect.top, flags | size_flags ),
+        "[win32_carrier] : Could not set client size" );
 }
+} // namespace
 
 #if MOTOR_GRAPHICS_WGL
 struct win32_carrier::wgl_pimpl
@@ -71,6 +76,15 @@ struct win32_carrier::wgl_pimpl
     motor::platform::wgl::wgl_context_t ctx;
     motor::graphics::render_engine_t re;
     motor::graphics::ifrontend_ptr_t fe;
+};
+#endif
+
+#if MOTOR_GRAPHICS_ANGLE
+struct win32_carrier::egl_pimpl
+{
+    motor::platform::egl::egl_context_t ctx;
+    motor::graphics::render_engine_t re;
+    std::optional< motor::graphics::gen4::frontend_t > fe;
 };
 #endif
 
@@ -280,8 +294,6 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                                 d.ptr->re.execute();
                                 d.ptr->ctx.borrow_backend()->render_end();
 
-                                
-
                                 d.ptr->ctx.swap();
 
                                 d.micro_rnd =
@@ -312,6 +324,54 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                 }
             }
 
+#endif
+
+#if MOTOR_GRAPHICS_ANGLE
+            for( auto & d : _win32_windows )
+            {
+                auto * const p = d.egl;
+                if( !p || ( !d.sv.vsync_msg_changed && !p->re.can_execute() ) ) continue;
+
+                if( no_success( p->ctx.activate() ) )
+                {
+                    if( p->re.can_execute() ) p->re.force_clear();
+                    if( IsWindow( d.hwnd ) ) DestroyWindow( d.hwnd );
+                    SetEvent( _work_event );
+                    continue;
+                }
+
+                if( d.sv.vsync_msg_changed )
+                {
+                    p->ctx.vsync( d.sv.vsync_msg.on_off );
+                    d.sv.vsync_msg_changed = false;
+                }
+
+                if( !p->re.can_execute() ) continue;
+
+                // Finish pending release commands even after WM_DESTROY.
+                RECT rect{};
+                bool_t const present = GetClientRect( d.hwnd, &rect ) && rect.right > rect.left &&
+                                       rect.bottom > rect.top;
+                auto * const backend = p->ctx.borrow_backend();
+                if( present )
+                {
+                    backend->set_window_info(
+                        { size_t( rect.right - rect.left ), size_t( rect.bottom - rect.top ) } );
+                }
+
+                backend->render_begin();
+                p->re.execute_prepare();
+                motor::application::app_t::carrier_accessor ca( this_t::borrow_app() );
+                ca.notify_update();
+                p->re.execute();
+                backend->render_end();
+
+                if( present && no_success( p->ctx.swap() ) )
+                {
+                    DestroyWindow( d.hwnd );
+                    SetEvent( _work_event );
+                }
+            }
 #endif
 
 #if MOTOR_GRAPHICS_DIRECT3D
@@ -362,8 +422,6 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
 
                             d.ptr->re.execute();
                             d.ptr->ctx.borrow_backend()->render_end();
-
-                            
 
                             d.ptr->ctx.swap();
 
@@ -424,11 +482,12 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                         wd.wnd = d.wnd;
                         wd.lsn = d.lsn;
                         wd.window_text = d.wi.window_name;
-                        wd.sv.fulls_msg = { d.wi.fullscreen ? motor::application::three_state::on :
-                            motor::application::three_state::off, d.wi.borderless ?
-                            motor::application::three_state::on : motor::application::three_state::off };
-                        wd.sv.resize_msg = { true, d.wi.x, d.wi.y, true,
-                            size_t( d.wi.w ), size_t( d.wi.h ) };
+                        wd.sv.fulls_msg = { d.wi.fullscreen ? motor::application::three_state::on
+                                                            : motor::application::three_state::off,
+                            d.wi.borderless ? motor::application::three_state::on
+                                            : motor::application::three_state::off };
+                        wd.sv.resize_msg = {
+                            true, d.wi.x, d.wi.y, true, size_t( d.wi.w ), size_t( d.wi.h ) };
 
                         _win32_windows.emplace_back( wd );
                     }
@@ -487,6 +546,47 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                         }
                     }
 #endif
+
+                    if( d.wi.gen == motor::application::graphics_generation::gen4_es3 )
+                    {
+                        auto & wd = _win32_windows.back();
+#if MOTOR_GRAPHICS_ANGLE
+                        auto const sibling = std::find_if( _win32_windows.begin(),
+                            _win32_windows.end(), []( win32_window_data_cref_t window )
+                        { return window.egl != nullptr; } );
+                        auto * const shared =
+                            sibling != _win32_windows.end() ? &sibling->egl->ctx : nullptr;
+                        auto * const p = motor::memory::global_t::alloc< this_t::egl_pimpl >(
+                            "[win32_carrier] EGL window" );
+
+                        if( success( p->ctx.create_context( hwnd, shared ) ) )
+                        {
+                            wd.egl = p;
+                            wd.window_text = " [gles3 #" + motor::to_string( wnd_idx ) + "]";
+                            SetWindowTextA( hwnd, wd.window_text.c_str() );
+
+                            p->fe.emplace( &p->re, p->ctx.borrow_backend() );
+                            p->re.set_work_notify(
+                                [ event = _work_event ]( void_t ) { SetEvent( event ); } );
+                            wd.wnd->set_renderable( &p->re, &*p->fe );
+                        }
+                        else
+                        {
+                            motor::memory::global_t::dealloc( p );
+                        }
+#else
+                        motor::log::global_t::error(
+                            "[win32_carrier] ES 3 requires MOTOR_GRAPHICS_ANGLE." );
+#endif
+                        if( !wd.egl )
+                        {
+                            // WM_DESTROY queues the handle synchronously. Retire it before
+                            // the next message pass can apply startup resize/show requests.
+                            DestroyWindow( hwnd );
+                            this_t::handle_destroyed();
+                            continue;
+                        }
+                    }
 
 #if MOTOR_GRAPHICS_DIRECT3D
                     if( d.wi.gen == motor::application::graphics_generation::gen4_d3d11 )
@@ -1077,7 +1177,8 @@ void_t win32_carrier::handle_messages( win32_window_data_inout_t d,
                 height = int_t( d.sv.resize_msg.h );
             }
 
-            set_client_size( d.hwnd, start_x, start_y, width, height, SWP_SHOWWINDOW | SWP_FRAMECHANGED );
+            set_client_size(
+                d.hwnd, start_x, start_y, width, height, SWP_SHOWWINDOW | SWP_FRAMECHANGED );
             this_t::send_resize( d );
         }
     }
@@ -1092,7 +1193,8 @@ void_t win32_carrier::handle_messages( win32_window_data_inout_t d,
         if( !msg.resize ) flags |= SWP_NOSIZE;
 
         if( set_client_size( d.hwnd, msg.x, msg.y, int_t( msg.w ), int_t( msg.h ),
-            SWP_NOACTIVATE | SWP_NOZORDER | flags ) ) this_t::send_resize( d );
+                SWP_NOACTIVATE | SWP_NOZORDER | flags ) )
+            this_t::send_resize( d );
     }
 
     if( states.cursor_msg_changed )
@@ -1169,6 +1271,10 @@ bool_t win32_carrier::handle_destroyed_hwnd( HWND hwnd ) noexcept
             _wgl_windows.erase( iter2 );
         }
     }
+#endif
+
+#if MOTOR_GRAPHICS_ANGLE
+    if( iter->egl ) motor::memory::global_t::dealloc( iter->egl );
 #endif
 
 #if MOTOR_GRAPHICS_DIRECT3D

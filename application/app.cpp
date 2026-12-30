@@ -270,16 +270,12 @@ bool_t app::carrier_update( void_t ) noexcept
                 {
                     d.fe = d.wnd->borrow_frontend() ;
                 }
-                
+
                 if( sv.close_changed )
                 {
-                    // defer window close by one frame
-                    // so the app is can react to the 
-                    // closing window in the render loop.
-                    iter->window_closed = true ;
-                    //_destruction_queue.emplace_back( *iter ) ;
-                    //iter = _windows.erase( iter ) ;
-                    //continue ;
+                    d.window_closed = true;
+                    // A failed window creation has no renderer for a final frame.
+                    if( d.fe == nullptr ) d.last_frame = true;
                 }
 
                 if( sv.resize_changed )
@@ -518,23 +514,21 @@ bool_t app::carrier_update( void_t ) noexcept
 }
 
 //**************************************************************************************************************
-bool_t app::clear_out_window_data( window_data & d ) noexcept 
+bool_t app::clear_out_window_data( window_data & d ) noexcept
 {
-    // have to wait until the render engine 
-    // is free of any more commands.
-    auto * re = d.fe->borrow_render_engine() ;
-    if( !re->can_enter_frame() || re->needs_execute() ) 
+    if( d.fe != nullptr )
     {
-        return false ;
+        auto * re = d.fe->borrow_render_engine();
+        if( !re->can_enter_frame() || re->needs_execute() ) return false;
+
+        d.wnd->return_borrowed( d.fe );
+        d.fe = nullptr;
     }
+    motor::memory::release_ptr( d.lst );
+    motor::memory::release_ptr( d.wnd );
+    motor::memory::release_ptr( d.imgui );
 
-    d.wnd->return_borrowed( d.fe ) ;
-    d.fe = nullptr ;
-    motor::memory::release_ptr( d.lst ) ;
-    motor::memory::release_ptr( d.wnd ) ;
-    motor::memory::release_ptr( d.imgui ) ;
-
-    return true ;
+    return true;
 }
 
 //**************************************************************************************************************
