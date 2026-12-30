@@ -63,8 +63,8 @@ namespace motor
 
         struct screen_dpi_message
         {
-            uint_t dpi_x ;
-            uint_t dpi_y ;
+            uint_t dpi_x = 96;
+            uint_t dpi_y = 96;
         };
         motor_typedef( screen_dpi_message ) ;
 

@@ -44,6 +44,7 @@ class MOTOR_PLATFORM_API win32_carrier : public motor::application::carrier
     {
         HWND hwnd;
         egl_pimpl * egl = nullptr;
+        bool_t dpi_aware = false;
         motor::application::window_mtr_t wnd;
         motor::application::window_message_listener_mtr_t lsn;
         // can be used to store messages to be used continuously.

@@ -37,30 +37,77 @@ using namespace motor::platform::win32;
 
 namespace
 {
-bool set_client_size( HWND const hwnd, int const x, int const y, int const width, int const height,
-    UINT const flags ) noexcept
+using namespace motor::core::types;
+
+// Resolve these functions at runtime so older Windows versions retain the legacy path.
+uint_t window_dpi( HWND const hwnd ) noexcept
+{
+    using get_dpi_t = UINT( WINAPI * )( HWND );
+    static auto const get_dpi = reinterpret_cast< get_dpi_t >(
+        GetProcAddress( GetModuleHandleW( L"user32.dll" ), "GetDpiForWindow" ) );
+    uint_t const dpi = get_dpi ? get_dpi( hwnd ) : 0;
+    return dpi == 0 ? 96u : dpi;
+}
+
+// Win32 virtualizes client coordinates according to the calling thread.
+// Scope the change to one Motor window and leave the host process alone.
+class window_dpi_scope
+{
+    using context_t = DPI_AWARENESS_CONTEXT;
+    using set_context_t = context_t( WINAPI * )( context_t );
+    using get_context_t = context_t( WINAPI * )( HWND );
+
+    static inline auto const set_context = reinterpret_cast< set_context_t >(
+        GetProcAddress( GetModuleHandleW( L"user32.dll" ), "SetThreadDpiAwarenessContext" ) );
+
+    context_t _previous = nullptr;
+
+  public:
+
+    explicit window_dpi_scope( bool_t const enabled ) noexcept
+    {
+        if( !enabled || !set_context ) return;
+        _previous = set_context( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+        if( !_previous ) _previous = set_context( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE );
+    }
+
+    explicit window_dpi_scope( HWND const hwnd ) noexcept
+    {
+        static auto const get_context = reinterpret_cast< get_context_t >(
+            GetProcAddress( GetModuleHandleW( L"user32.dll" ), "GetWindowDpiAwarenessContext" ) );
+        if( !get_context || !set_context ) return;
+        if( auto const context = get_context( hwnd ) ) _previous = set_context( context );
+    }
+
+    window_dpi_scope( window_dpi_scope const & ) = delete;
+    window_dpi_scope & operator=( window_dpi_scope const & ) = delete;
+
+    ~window_dpi_scope() noexcept
+    {
+        if( _previous ) set_context( _previous );
+    }
+};
+
+bool_t adjust_for_frame( HWND const hwnd, RECT & rect, uint_t const dpi ) noexcept
+{
+    DWORD const style = DWORD( GetWindowLongPtr( hwnd, GWL_STYLE ) );
+    DWORD const ex_style = DWORD( GetWindowLongPtr( hwnd, GWL_EXSTYLE ) );
+    BOOL const menu = GetMenu( hwnd ) != nullptr;
+    using adjust_rect_t = BOOL( WINAPI * )( LPRECT, DWORD, BOOL, DWORD, UINT );
+    static auto const adjust_rect = reinterpret_cast< adjust_rect_t >(
+        GetProcAddress( GetModuleHandleW( L"user32.dll" ), "AdjustWindowRectExForDpi" ) );
+    BOOL const adjusted = adjust_rect ? adjust_rect( &rect, style, menu, ex_style, dpi )
+                                      : AdjustWindowRectEx( &rect, style, menu, ex_style );
+    return !motor::log::global_t::error(
+        !adjusted, "[win32_carrier] : Could not calculate window size from client size" );
+}
+
+bool_t set_client_size( HWND const hwnd, int_t const x, int_t const y, int_t const width,
+    int_t const height, UINT const flags ) noexcept
 {
     RECT rect = { 0, 0, width, height };
-    if( ( flags & SWP_NOSIZE ) == 0 )
-    {
-        DWORD const style = DWORD( GetWindowLongPtr( hwnd, GWL_STYLE ) );
-        DWORD const ex_style = DWORD( GetWindowLongPtr( hwnd, GWL_EXSTYLE ) );
-        BOOL const menu = GetMenu( hwnd ) != nullptr;
-
-        // Keep older Windows targets working while using the window's DPI when available.
-        using get_dpi_t = UINT( WINAPI * )( HWND );
-        using adjust_rect_t = BOOL( WINAPI * )( LPRECT, DWORD, BOOL, DWORD, UINT );
-        static auto const get_dpi = reinterpret_cast< get_dpi_t >(
-            GetProcAddress( GetModuleHandleW( L"user32.dll" ), "GetDpiForWindow" ) );
-        static auto const adjust_rect = reinterpret_cast< adjust_rect_t >(
-            GetProcAddress( GetModuleHandleW( L"user32.dll" ), "AdjustWindowRectExForDpi" ) );
-        BOOL const adjusted = get_dpi && adjust_rect
-                                  ? adjust_rect( &rect, style, menu, ex_style, get_dpi( hwnd ) )
-                                  : AdjustWindowRectEx( &rect, style, menu, ex_style );
-        if( motor::log::global_t::error(
-                !adjusted, "[win32_carrier] : Could not calculate window size from client size" ) )
-            return false;
-    }
+    if( ( flags & SWP_NOSIZE ) == 0 && !adjust_for_frame( hwnd, rect, window_dpi( hwnd ) ) )
+        return false;
 
     // An explicit client size may exceed the desktop's default tracking limits.
     UINT const size_flags = ( flags & SWP_NOSIZE ) == 0 ? SWP_NOSENDCHANGING : 0;
@@ -190,6 +237,7 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                 MSG msg;
                 for( auto & d : _win32_windows )
                 {
+                    window_dpi_scope const dpi_scope( d.hwnd );
                     while( PeekMessage( &msg, d.hwnd, 0, 0, PM_REMOVE ) )
                     {
                         TranslateMessage( &msg );
@@ -224,6 +272,7 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
             {
                 for( auto & d : _wgl_windows )
                 {
+                    window_dpi_scope const dpi_scope( d.hwnd );
                     bool_t need_vsync_change = false;
                     bool_t do_vsync = false;
 
@@ -331,6 +380,7 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
             {
                 auto * const p = d.egl;
                 if( !p || ( !d.sv.vsync_msg_changed && !p->re.can_execute() ) ) continue;
+                window_dpi_scope const dpi_scope( d.hwnd );
 
                 if( no_success( p->ctx.activate() ) )
                 {
@@ -383,6 +433,7 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
             {
                 for( auto & d : _d3d11_windows )
                 {
+                    window_dpi_scope const dpi_scope( d.hwnd );
 #if 0
                     // we can try to access the renderer a few times and
                     // wait for unlocking.
@@ -473,12 +524,15 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                 std::lock_guard< std::mutex > lk( _mtx_queue );
                 for( auto & d : _queue )
                 {
+                    window_dpi_scope const dpi_scope( d.wi.dpi_aware );
                     size_t const wnd_idx = _win32_windows.size();
                     HWND hwnd = this_t::create_win32_window( d.wi );
 
                     {
                         win32_window_data wd;
                         wd.hwnd = hwnd;
+                        wd.dpi_aware = d.wi.dpi_aware;
+                        wd.sv.dpi_msg = { 0, 0 };
                         wd.wnd = d.wnd;
                         wd.lsn = d.lsn;
                         wd.window_text = d.wi.window_name;
@@ -637,8 +691,11 @@ motor::application::result win32_carrier::on_exec( void_t ) noexcept
                             "Wanted to create a graphics window but no api chosen or available." );
                     }
 
-                    this_t::send_create( _win32_windows.back() );
-                    this_t::send_resize( _win32_windows.back() );
+                    // For a DPI-aware window publish both metrics before enabling the first frame.
+                    auto & window = _win32_windows.back();
+                    if( window.dpi_aware ) this_t::send_resize( window );
+                    this_t::send_create( window );
+                    if( !window.dpi_aware ) this_t::send_resize( window );
                 }
                 _queue.clear();
             }
@@ -822,7 +879,13 @@ HWND win32_carrier::create_win32_window( motor::application::window_info_cref_t 
     // that will perform the callback in the static wndproc
     SetWindowLongPtr( hwnd, GWLP_USERDATA, (LONG_PTR)this );
 
-    // The hidden window now supplies its actual monitor DPI and effective styles.
+    // Scale windowed client dimensions once. Fullscreen already uses physical pixels.
+    if( wi.dpi_aware && !wi.fullscreen )
+    {
+        int_t const dpi = int_t( window_dpi( hwnd ) );
+        width = MulDiv( width, dpi, 96 );
+        height = MulDiv( height, dpi, 96 );
+    }
     set_client_size( hwnd, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE );
 
     return hwnd;
@@ -868,27 +931,69 @@ LRESULT CALLBACK win32_carrier::WndProc( HWND hwnd, UINT msg, WPARAM wParam, LPA
     }
     break;
 
-    case WM_MOVE: {
-        this_ptr_t p = (this_ptr_t)GetWindowLongPtr( hwnd, GWLP_USERDATA );
-        p->find_window_info(
-            hwnd, [ & ]( this_t::win32_window_data_ref_t wi ) { p->send_resize( wi ); } );
-    }
-    break;
-
-    // case WM_SIZE: // too many messages
-    // case WM_ENTERSIZEMOVE:
+    case WM_MOVE:
+    case WM_SIZE:
     case WM_EXITSIZEMOVE: {
-        this_ptr_t p = (this_ptr_t)GetWindowLongPtr( hwnd, GWLP_USERDATA );
-        p->find_window_info(
-            hwnd, [ & ]( this_t::win32_window_data_ref_t wi ) { p->send_resize( wi ); } );
+        if( msg == WM_SIZE && wParam == SIZE_MINIMIZED ) break;
+        auto * const carrier =
+            reinterpret_cast< this_ptr_t >( GetWindowLongPtr( hwnd, GWLP_USERDATA ) );
+        carrier->find_window_info( hwnd, [ carrier, msg ]( this_t::win32_window_data_ref_t data )
+        {
+            if( msg != WM_SIZE || data.dpi_aware ) carrier->send_resize( data );
+        } );
     }
-
     break;
 
-    case WM_DPICHANGED:
-        // this_t::send_screen_dpi( hwnd,
-        //   uint_t(LOWORD(wParam)), uint_t(HIWORD(wParam)) ) ;
-        break;
+    case WM_GETDPISCALEDSIZE: {
+        // Windows normally scales the outer bounds. Frame metrics do not scale
+        // linearly, so size the client area first and add the target frame.
+        if( IsZoomed( hwnd ) || IsIconic( hwnd ) ) break;
+        auto * const carrier =
+            reinterpret_cast< this_ptr_t >( GetWindowLongPtr( hwnd, GWLP_USERDATA ) );
+        bool_t handled = false;
+        carrier->find_window_info( hwnd, [ & ]( this_t::win32_window_data_ref_t data )
+        {
+            if( !data.dpi_aware ||
+                data.sv.fulls_msg.fullscreen == motor::application::three_state::on )
+                return;
+            RECT client{};
+            if( !GetClientRect( hwnd, &client ) ) return;
+            int_t const old_dpi = int_t( window_dpi( hwnd ) );
+            int_t const new_dpi = int_t( wParam );
+            client.right = MulDiv( client.right, new_dpi, old_dpi );
+            client.bottom = MulDiv( client.bottom, new_dpi, old_dpi );
+            if( !adjust_for_frame( hwnd, client, uint_t( new_dpi ) ) ) return;
+
+            auto & size = *reinterpret_cast< SIZE * >( lParam );
+            size = { client.right - client.left, client.bottom - client.top };
+            handled = true;
+        } );
+        if( handled ) return TRUE;
+    }
+    break;
+
+    case WM_DPICHANGED: {
+        auto * const carrier =
+            reinterpret_cast< this_ptr_t >( GetWindowLongPtr( hwnd, GWLP_USERDATA ) );
+        auto const & suggested = *reinterpret_cast< RECT const * >( lParam );
+        bool_t handled = false;
+        carrier->find_window_info( hwnd, [ & ]( this_t::win32_window_data_ref_t data )
+        {
+            if( !data.dpi_aware ) return;
+
+            // The suggested rectangle already includes the new non-client area.
+            if( data.sv.fulls_msg.fullscreen != motor::application::three_state::on )
+            {
+                SetWindowPos( hwnd, nullptr, suggested.left, suggested.top,
+                    suggested.right - suggested.left, suggested.bottom - suggested.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER );
+            }
+            carrier->send_resize( data );
+            handled = true;
+        } );
+        if( handled ) return 0;
+    }
+    break;
 
     case WM_DISPLAYCHANGE:
         // this_t::send_screen_size( hwnd, uint_t(LOWORD(lParam)), uint_t(HIWORD(lParam)) ) ;
@@ -1002,6 +1107,18 @@ void_t win32_carrier::send_resize( win32_window_data_inout_t d ) noexcept
 
     int_t const w = int_t( client_rect.right - client_rect.left );
     int_t const h = int_t( client_rect.bottom - client_rect.top );
+
+    if( d.dpi_aware )
+    {
+        uint_t const dpi = window_dpi( d.hwnd );
+        if( d.sv.dpi_msg.dpi_x != dpi )
+        {
+            d.sv.dpi_msg = { dpi, dpi };
+            d.wnd->foreach_out(
+                [ & ]( motor::application::iwindow_message_listener_mtr_t const listener )
+            { listener->on_message( d.sv.dpi_msg ); } );
+        }
+    }
 
     motor::application::resize_message const rm{ true, x, y, true, size_t( w ), size_t( h ) };
 
