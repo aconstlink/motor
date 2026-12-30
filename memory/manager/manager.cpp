@@ -1,17 +1,19 @@
 // SPDX-FileCopyrightText: 2023-2026 Alex Link
 // SPDX-License-Identifier: MIT
 
-
 #include "manager.h"
 
 #include "../arena.hpp"
 
-#include <iostream>
 #include <cstdlib>
 #include <cassert>
 #include <iostream>
 #include <string>
 #include <atomic>
+
+#define USE_SIB_OPTIMIZATION 0
+#define USE_SIB_OPT_TASK 0
+#define OBSERVE_CONCURRENT_ACCESS 0
 
 using namespace motor::memory;
 
@@ -40,6 +42,7 @@ struct sib_task
 
 struct motor::memory::manager::pimpl
 {
+#if USE_SIB_OPTIMIZATION
     using area_16_t =
         motor::memory::arena< this_file::sib_16, motor::memory::detail::arena_allocator >;
     area_16_t a16 = area_16_t( 1000 );
@@ -47,77 +50,48 @@ struct motor::memory::manager::pimpl
     using area_32_t =
         motor::memory::arena< this_file::sib_32, motor::memory::detail::arena_allocator >;
     area_32_t a32 = area_32_t( 1000 );
+#endif
 
+#if USE_SIB_OPT_TASK
     using area_task_t =
         motor::memory::arena< this_file::sib_task, motor::memory::detail::arena_allocator >;
     area_task_t atasks = area_task_t( 1000 );
-
-    pimpl( void_t ) noexcept {}
-    ~pimpl( void_t ) noexcept
-    {
-        pimpl::deinit();
-    }
-
-    void_t init( void_t ) noexcept {}
-
-    void_t deinit( void_t ) noexcept
-    {
-        a16.~arena();
-        a32.~arena();
-        atasks.~arena();
-    }
+#endif
 };
 
 //*************************************************************************************
 manager::manager( void_t ) noexcept
 {
-#if MOTOR_MEMORY_OBSERVER
-    _observer = new( malloc( sizeof( motor::memory::observer_t ) ) ) motor::memory::observer_t;
+#if USE_SIB_OPTIMIZATION || USE_SIB_OPT_TASK
+    _pimpl = std::make_unique< pimpl >();
 #endif
 
-    _pimpl = new( malloc( sizeof( this_t::pimpl ) ) ) this_t::pimpl;
-    _pimpl->init();
+#if MOTOR_MEMORY_OBSERVER
+    _observer = std::make_unique< motor::memory::observer_t >();
+#endif
 }
 
 //*************************************************************************************
-manager::manager( this_rref_t rhv ) noexcept : _ptr_to_info( std::move( rhv._ptr_to_info ) )
+manager::manager( this_rref_t rhv ) noexcept : manager()
 {
-    _allocated_sib = ( rhv._allocated_sib );
-    rhv._allocated_sib = size_t( -1 );
-
-    // @note potential leak. Old observer will be lost.
-    // depends of where the observer is coming from.
-    _observer = motor::move( rhv._observer );
-
-    if( _pimpl != nullptr )
-    {
-        _pimpl->deinit();
-        delete( _pimpl );
-    }
-    _pimpl = motor::move( rhv._pimpl );
+    *this = std::move( rhv );
 }
 
 //*************************************************************************************
-manager::~manager( void_t ) noexcept
-{
-#if MOTOR_MEMORY_OBSERVER
-    delete _observer ;
-#endif
-
-    if( _pimpl != nullptr ) delete( _pimpl );
-}
+manager::~manager( void_t ) noexcept = default;
 
 //*************************************************************************************
 manager::this_ref_t manager::operator=( this_rref_t rhv ) noexcept
 {
-    _allocated_sib = rhv._allocated_sib;
-    rhv._allocated_sib = 0;
+    if( this == &rhv ) return *this;
 
-    _ptr_to_info = std::move( rhv._ptr_to_info );
-    _observer = motor::move( rhv._observer );
+    // Keep each allocation table with its arenas, observer and byte count.
+    std::scoped_lock lock( _mtx, rhv._mtx );
 
-    if( _pimpl != nullptr ) delete( _pimpl );
-    _pimpl = motor::move( rhv._pimpl );
+    std::swap( _allocated_sib, rhv._allocated_sib );
+    _ptr_to_info.swap( rhv._ptr_to_info );
+    _observer.swap( rhv._observer );
+    _pimpl.swap( rhv._pimpl );
 
     return *this;
 }
@@ -147,11 +121,6 @@ void_ptr_t manager::create( void_ptr_t ptr ) noexcept
 
     return ptr;
 }
-
-#define USE_SIB_OPTIMIZATION 0
-#define OBSERVE_CONCURRENT_ACCESS 0
-
-#define USE_SIB_OPT_TASK 0
 
 //*************************************************************************************
 void_ptr_t manager::alloc( size_t const sib, char_cptr_t purpose, bool_t const managed ) noexcept
@@ -381,6 +350,7 @@ size_t manager::release_entry_dealloc( void_ptr_t ptr ) noexcept
 //*************************************************************************************
 size_t manager::get_sib( void_t ) const noexcept
 {
+    lock_t lk( _mtx );
     return _allocated_sib;
 }
 
@@ -388,12 +358,12 @@ size_t manager::get_sib( void_t ) const noexcept
 bool_t manager::get_purpose( void_ptr_t ptr, char_cptr_t & pout ) const noexcept
 {
     if( ptr == nullptr ) return false;
-    
+
     lock_t lk( _mtx );
     auto const iter = _ptr_to_info.find( ptr );
 
     if( iter == _ptr_to_info.end() ) return false;
-    pout = iter->second.purpose;    
+    pout = iter->second.purpose;
 
     return true;
 }
@@ -402,7 +372,7 @@ bool_t manager::get_purpose( void_ptr_t ptr, char_cptr_t & pout ) const noexcept
 //*************************************************************************************
 motor::memory::observer_ptr_t manager::get_observer( void_t ) noexcept
 {
-    return _observer;
+    return _observer.get();
 }
 #endif
 
