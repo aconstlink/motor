@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "output_slot.h"
 #include "islot.h"
 
 namespace motor::wire
@@ -96,7 +97,7 @@ class input_slot : public iinput_slot
 
         if( auto * v = dynamic_cast< motor::wire::output_slot< T > * >( s.mtr() ); v != nullptr )
         {
-            this_t::disconnect() ;
+            this_t::disconnect();
 
             // can connect
             _output_slot = v;
@@ -119,6 +120,11 @@ class input_slot : public iinput_slot
         _value = v;
         _has_changed = true;
         return *this;
+    }
+
+    ioutput_slot_cptr_t borrow_output( void_t ) const noexcept override
+    {
+        return _output_slot;
     }
 
     this_t::os_mtr_safe_t get_os( void_t ) noexcept
@@ -203,6 +209,6 @@ class input_slot : public iinput_slot
     }
 };
 
-motor_typedefs( input_slot< float_t >, is_float ) ;
+motor_typedefs( input_slot< float_t >, is_float );
 
 } // namespace motor::wire

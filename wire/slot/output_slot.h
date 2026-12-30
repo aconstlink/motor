@@ -43,6 +43,11 @@ class output_slot : public ioutput_slot
         this_t::disconnect();
     }
 
+    size_t num_inputs( void_t ) const noexcept override
+    {
+        return _inputs.size();
+    }
+
     // distributes/pushes value to all input slots.
     // after exchange, the change flag is reset.
     virtual bool_t exchange( void_t ) noexcept
@@ -89,9 +94,9 @@ class output_slot : public ioutput_slot
         // first check is slot is already connected.
         for( auto * in_s : _inputs )
         {
-            if( in_s == s ) 
+            if( in_s == s )
             {
-                motor::release( motor::move( s ) ) ;
+                motor::release( motor::move( s ) );
                 return true;
             }
         }
@@ -111,17 +116,17 @@ class output_slot : public ioutput_slot
         return false;
     }
 
-    virtual bool_t connect_to_inputs( motor::core::mtr_safe< ioutput_slot > os ) noexcept 
+    virtual bool_t connect_to_inputs( motor::core::mtr_safe< ioutput_slot > os ) noexcept
     {
-        if( os == this ) return true ;
+        if( os == this ) return true;
 
         for( auto * in_s : _inputs )
         {
-            os->connect( motor::share( in_s ) ) ;
+            os->connect( motor::share( in_s ) );
         }
 
-        motor::release( motor::move( os ) ) ;
-        return true ;
+        motor::release( motor::move( os ) );
+        return true;
     }
 
     this_ref_t operator=( T const & v ) noexcept
@@ -176,5 +181,5 @@ class output_slot : public ioutput_slot
     }
 };
 
-motor_typedefs( output_slot< float_t >, os_float ) ;
+motor_typedefs( output_slot< float_t >, os_float );
 } // namespace motor::wire

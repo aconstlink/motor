@@ -37,6 +37,19 @@ class MOTOR_TOOL_API graph_viewer
     static constexpr float_t header_height = 24.0f;
     static constexpr int_t title_height = int_t( header_height * 0.8f );
     static constexpr float_t title_padding = 8.0f;
+    static constexpr int_t slot_font = 15;
+    static constexpr float_t slot_pitch = 21.0f;
+    static constexpr float_t slot_padding = 12.0f;
+    static constexpr size_t invalid = size_t( -1 );
+
+    struct slot
+    {
+        motor::string_t label;
+        size_t connection_id = invalid;
+        float_t width = 0.0f;
+        bool_t external = false;
+    };
+    using slots = motor::vector< slot >;
 
     struct node_entry
     {
@@ -55,6 +68,15 @@ class MOTOR_TOOL_API graph_viewer
         ImColor border_color = ImColor( 1.0f, 1.0f, 1.0f, 1.0f );
 
         motor::math::vec2f_t title_size;
+        slots inputs;
+        slots outputs;
+        bool_t named_inputs = false;
+        size_t column = 0;
+
+        float_t measure_slots( canvas2d_t * const canvas ) noexcept;
+        motor::math::vec2f_t slot_position(
+            size_t const index, bool_t const output ) const noexcept;
+        motor::math::vec2f_t visible_bottom( bool_t const show_data ) const noexcept;
 
         float_t measure_title( canvas2d_t & canvas ) noexcept
         {
@@ -68,6 +90,13 @@ class MOTOR_TOOL_API graph_viewer
         }
     };
     motor::vector< node_entry > _nodes;
+    bool_t _show_data = true;
+    size_t _highlight = invalid;
+
+    void_t find_slot( void_t ) noexcept;
+    void_t draw_slots( node_entry const & node, bool_t const output ) noexcept;
+    void_t draw_curve( motor::math::vec2f_in_t a, motor::math::vec2f_in_t b, ImColor const color,
+        float_t const thickness ) noexcept;
 
     size_t _dragging_idx = size_t( -1 );
     size_t _hovered_idx = size_t( -1 );

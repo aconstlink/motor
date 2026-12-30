@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2023-2026 Alex Link
 // SPDX-License-Identifier: MIT
 
-
-
 #pragma once
 
 #include "input_slot.h"
@@ -116,7 +114,7 @@ class sheet< T, true >
                 motor::release( other );
                 return motor::share( iter->second );
             }
-            this_t::remove( name ) ;
+            this_t::remove( name );
         }
 
         _ts[ name ] = motor::share( other );
@@ -134,7 +132,7 @@ class sheet< T, true >
                 motor::release( other );
                 return iter->second;
             }
-            this_t::remove( name ) ;
+            this_t::remove( name );
         }
 
         auto * ret = other.mtr();
@@ -287,6 +285,11 @@ class sheet< T, false >
         _ts.emplace_back( motor::move( other ) );
 
         return true;
+    }
+
+    size_t size( void_t ) const noexcept
+    {
+        return _ts.size();
     }
 
     // borrow slot by id

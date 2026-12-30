@@ -46,7 +46,12 @@ class MOTOR_WIRE_API ioutput_slot : public islot
         motor::wire::iinput_slot_mtr_safe_t, bool_t const propagate = true ) noexcept = 0;
 
     // connects to all connected input slots
-    virtual bool_t connect_to_inputs( motor::core::mtr_safe< ioutput_slot > ) noexcept = 0 ;
+    virtual bool_t connect_to_inputs( motor::core::mtr_safe< ioutput_slot > ) noexcept = 0;
+
+    virtual size_t num_inputs( void_t ) const noexcept
+    {
+        return 0;
+    }
 };
 motor_typedef( ioutput_slot );
 
@@ -66,6 +71,12 @@ class MOTOR_WIRE_API iinput_slot : public islot
         motor::wire::ioutput_slot_ptr_t, bool_t const propagate = true ) noexcept = 0;
     virtual bool_t connect(
         motor::wire::ioutput_slot_mtr_safe_t, bool_t const propagate = true ) noexcept = 0;
+
+    // Only borrow for inspection while the graph topology is stable.
+    virtual ioutput_slot_cptr_t borrow_output( void_t ) const noexcept
+    {
+        return nullptr;
+    }
 };
 motor_typedef( iinput_slot );
 
