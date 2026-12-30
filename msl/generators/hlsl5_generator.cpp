@@ -221,10 +221,10 @@ static constexpr auto make_builtin_rules(
                 -> motor::string_t
             {
                 if( args.size() != 2 ) return "texture ( INVALID_ARGS ) " ;
-                return args[ 0 ] + ".Sample ( smp_" + args[ 0 ] +
+                return args[ 0 ] + ".SampleLevel ( smp_" + args[ 0 ] +
                        " , "
                        "float2 ( " +
-                       args[ 1 ] + ".x , 1.0f - " + args[ 1 ] + ".y ) ) " ;
+                       args[ 1 ] + ".x , 1.0f - " + args[ 1 ] + ".y ) , 0.0f ) " ;
             }
         },
         {
