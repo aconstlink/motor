@@ -35,6 +35,7 @@ set( SOURCES ${SOURCES}
     "kit/time_node.hpp"
     "kit/time_trafo_node.hpp"
     "kit/trigger_filter_node.hpp"
+    "kit/update_sync_node.hpp"
     "kit/inout_node.hpp"
     )
 
