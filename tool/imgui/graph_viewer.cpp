@@ -339,6 +339,7 @@ void_t graph_viewer::draw_link( link_info const & li ) noexcept
     this_t::draw_curve( a, b, li.color, 2.0f );
 }
 
+//********************************************************************
 void_t graph_viewer::draw_curve( motor::math::vec2f_in_t a, motor::math::vec2f_in_t b,
     ImColor const color, float_t const thickness ) noexcept
 {
