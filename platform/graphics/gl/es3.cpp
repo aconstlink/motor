@@ -84,6 +84,7 @@ struct es3_api
     decltype( &glGenTextures ) GenTextures = nullptr;
     decltype( &glBindTexture ) BindTexture = nullptr;
     decltype( &glTexImage2D ) TexImage2D = nullptr;
+    decltype( &glTexImage3D ) TexImage3D = nullptr;
     decltype( &glTexSubImage2D ) TexSubImage2D = nullptr;
     decltype( &glTexParameteri ) TexParameteri = nullptr;
     decltype( &glPixelStorei ) PixelStorei = nullptr;
@@ -114,6 +115,7 @@ struct es3_api
     static constexpr GLint target_limit = 8;
     size_t max_targets = 0;
     uint_t max_texture_size = 0;
+    uint_t max_array_layers = 0;
     GLint max_feedback_components = 0;
     bool_t float_linear = false;
 
@@ -173,6 +175,7 @@ struct es3_api
         MOTOR_ES3_LOAD( GenTextures )
         MOTOR_ES3_LOAD( BindTexture )
         MOTOR_ES3_LOAD( TexImage2D )
+        MOTOR_ES3_LOAD( TexImage3D )
         MOTOR_ES3_LOAD( TexSubImage2D )
         MOTOR_ES3_LOAD( TexParameteri )
         MOTOR_ES3_LOAD( PixelStorei )
@@ -206,12 +209,15 @@ struct es3_api
         GLint colors = 0;
         GLint outputs = 0;
         GLint size = 0;
+        GLint layers = 0;
         GetIntegerv( GL_MAX_COLOR_ATTACHMENTS, &colors );
         GetIntegerv( GL_MAX_DRAW_BUFFERS, &outputs );
         GetIntegerv( GL_MAX_TEXTURE_SIZE, &size );
+        GetIntegerv( GL_MAX_ARRAY_TEXTURE_LAYERS, &layers );
         GetIntegerv( GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS, &max_feedback_components );
         max_targets = size_t( std::min( { colors, outputs, target_limit } ) );
         max_texture_size = uint_t( size );
+        max_array_layers = uint_t( layers );
         GLint extensions = 0;
         GetIntegerv( GL_NUM_EXTENSIONS, &extensions );
         for( GLint i = 0; i < extensions; ++i )
@@ -277,6 +283,7 @@ struct uniform
     GLint location;
     GLenum type;
     g::type_struct shape;
+    GLenum sampler_target;
 };
 
 struct program
@@ -293,6 +300,7 @@ struct texture
 {
     motor::string_t name;
     GLuint id = 0;
+    GLenum target = GL_TEXTURE_2D;
     size_t owner = invalid_id;
 };
 
@@ -805,31 +813,44 @@ struct es3_backend::pimpl : es3_api
         auto const t = wrap( obj->get_wrap( g::texture_wrap_mode::wrap_t ) );
         auto const mag = obj->get_filter( g::texture_filter_mode::mag_filter );
         auto const min = obj->get_filter( g::texture_filter_mode::min_filter );
-        if( obj->get_type() != g::texture_type::texture_2d || dim.z() != 1 || dim.x() == 0 ||
-            dim.y() == 0 || dim.x() > INT_MAX || dim.y() > INT_MAX || !s || !t ||
-            mag >= g::texture_filter_type::size || min >= g::texture_filter_type::size ||
-            image.get_image_ptr() == nullptr ||
+        bool_t const layered = obj->get_type() == g::texture_type::texture_2d_array;
+        if( !layered && obj->get_type() != g::texture_type::texture_2d )
+            return fail( "Expected a 2D texture or 2D texture array " + obj->name() );
+        if( !dim.x() || !dim.y() || !dim.z() || dim.x() > max_texture_size ||
+            dim.y() > max_texture_size || dim.z() > ( layered ? max_array_layers : 1u ) )
+            return fail( "Invalid texture dimensions " + obj->name() );
+        if( !s || !t || mag >= g::texture_filter_type::size ||
+            min >= g::texture_filter_type::size || image.get_image_ptr() == nullptr ||
             image.get_image_element_type() != g::image_element_type::uint8 ||
             ( format != g::image_format::rgb && format != g::image_format::rgba ) )
-            return fail(
-                "Expected an RGB8 or RGBA8 2D texture with ES3 sampler settings " + obj->name() );
+            return fail( "Expected RGB8 or RGBA8 with ES3 sampler settings " + obj->name() );
 
         texture tex;
         tex.name = obj->name();
+        tex.target = layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
         GenTextures( 1, &tex.id );
-        BindTexture( GL_TEXTURE_2D, tex.id );
-        TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, s );
-        TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t );
-        TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+        if( !tex.id ) return fail( "Cannot allocate texture " + tex.name );
+        BindTexture( tex.target, tex.id );
+        TexParameteri( tex.target, GL_TEXTURE_WRAP_S, s );
+        TexParameteri( tex.target, GL_TEXTURE_WRAP_T, t );
+        TexParameteri( tex.target, GL_TEXTURE_MAG_FILTER,
             mag == g::texture_filter_type::linear ? GL_LINEAR : GL_NEAREST );
-        TexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+        TexParameteri( tex.target, GL_TEXTURE_MIN_FILTER,
             min == g::texture_filter_type::linear ? GL_LINEAR : GL_NEAREST );
         GLenum const channels = format == g::image_format::rgba ? GL_RGBA : GL_RGB;
         PixelStorei( GL_UNPACK_ALIGNMENT, 1 );
-        TexImage2D( GL_TEXTURE_2D, 0, GLint( channels ), GLsizei( dim.x() ), GLsizei( dim.y() ), 0,
-            channels, GL_UNSIGNED_BYTE, image.get_image_ptr() );
+        if( layered )
+        {
+            TexImage3D( tex.target, 0, GLint( channels ), GLsizei( dim.x() ), GLsizei( dim.y() ),
+                GLsizei( dim.z() ), 0, channels, GL_UNSIGNED_BYTE, image.get_image_ptr() );
+        }
+        else
+        {
+            TexImage2D( tex.target, 0, GLint( channels ), GLsizei( dim.x() ), GLsizei( dim.y() ), 0,
+                channels, GL_UNSIGNED_BYTE, image.get_image_ptr() );
+        }
         PixelStorei( GL_UNPACK_ALIGNMENT, 4 );
-        BindTexture( GL_TEXTURE_2D, 0 );
+        BindTexture( tex.target, 0 );
         if( check( "Texture upload" ) != g::result::ok )
         {
             destroy( tex );
@@ -1019,8 +1040,15 @@ struct es3_backend::pimpl : es3_api
             GetActiveUniform( shader.id, GLuint( i ), length, nullptr, &size, &type, name.data() );
             auto const loc = GetUniformLocation( shader.id, name.data() );
             auto shape = g::type_struct::undefined;
+            GLenum sampler = GL_NONE;
             switch( type )
             {
+            case GL_SAMPLER_2D:
+                sampler = GL_TEXTURE_2D;
+                break;
+            case GL_SAMPLER_2D_ARRAY:
+                sampler = GL_TEXTURE_2D_ARRAY;
+                break;
             case GL_INT:
             case GL_BOOL:
             case GL_FLOAT:
@@ -1042,12 +1070,12 @@ struct es3_backend::pimpl : es3_api
                 break;
             }
             if( loc < 0 || size != 1 ||
-                ( shape == g::type_struct::undefined && type != GL_SAMPLER_2D ) )
+                ( shape == g::type_struct::undefined && sampler == GL_NONE ) )
             {
                 fail( shader.name + " unsupported uniform " + name.data() );
                 return false;
             }
-            shader.uniforms.push_back( { name.data(), loc, type, shape } );
+            shader.uniforms.push_back( { name.data(), loc, type, shape, sampler } );
         }
         return true;
     }
@@ -1237,7 +1265,7 @@ struct es3_backend::pimpl : es3_api
         {
             if( !vs ) return fail( shader.name + " missing variable set" );
             auto & value = command.values.emplace_back();
-            if( u.type == GL_SAMPLER_2D )
+            if( u.sampler_target != GL_NONE )
             {
                 auto const * const image = vs->find_texture_variable( u.name.c_str() );
                 auto const * const array = vs->find_array_variable( u.name.c_str() );
@@ -1247,6 +1275,9 @@ struct es3_backend::pimpl : es3_api
                 bool_t const has_stream = stream && !stream->get().name().empty();
                 if( has_image + has_array + has_stream > 1 )
                     return fail( "Ambiguous sampler " + u.name );
+                // Array objects and streamout views are flat data textures.
+                if( u.sampler_target == GL_TEXTURE_2D_ARRAY && !has_image )
+                    return fail( "Expected a texture array for " + u.name );
                 if( has_stream )
                 {
                     value.stream_id = find_name( streams, stream->get().name() );
@@ -1266,6 +1297,8 @@ struct es3_backend::pimpl : es3_api
                 value.texture_id = find_name( textures, image->get().name() );
                 if( value.texture_id == invalid_id )
                     return fail( "Missing texture " + image->get().name() );
+                if( textures.at( value.texture_id ).target != u.sampler_target )
+                    return fail( "Incompatible texture target for " + u.name );
                 continue;
             }
 
@@ -1475,13 +1508,14 @@ struct es3_backend::pimpl : es3_api
                 UniformMatrix4fv( u.location, 1, GL_FALSE, val.data );
                 break;
             case GL_SAMPLER_2D:
+            case GL_SAMPLER_2D_ARRAY:
                 ActiveTexture( GL_TEXTURE0 + unit );
                 if( val.stream_id != invalid_id )
                     BindTexture( GL_TEXTURE_2D, streams.at( val.stream_id ).view.id );
                 else if( val.array_id != invalid_id )
                     BindTexture( GL_TEXTURE_2D, arrays.at( val.array_id ).id );
                 else
-                    BindTexture( GL_TEXTURE_2D, textures.at( val.texture_id ).id );
+                    BindTexture( u.sampler_target, textures.at( val.texture_id ).id );
                 Uniform1i( u.location, unit++ );
                 break;
             default:
@@ -1503,10 +1537,11 @@ struct es3_backend::pimpl : es3_api
             bound = false;
 
         for( auto const & a : shader.attributes ) DisableVertexAttribArray( a.location );
-        while( unit > 0 )
+        for( auto it = shader.uniforms.rbegin(); unit > 0 && it != shader.uniforms.rend(); ++it )
         {
+            if( it->sampler_target == GL_NONE ) continue;
             ActiveTexture( GL_TEXTURE0 + --unit );
-            BindTexture( GL_TEXTURE_2D, 0 );
+            BindTexture( it->sampler_target, 0 );
         }
         BindVertexArray( 0 );
         BindBuffer( GL_ARRAY_BUFFER, 0 );
