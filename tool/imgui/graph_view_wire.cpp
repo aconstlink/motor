@@ -87,6 +87,7 @@ void_t separate( layout_nodes & nodes, indices const & column )
     }
 }
 
+//********************************************************************
 void_t arrange_rows( layout_nodes & nodes, motor::vector< indices > & columns )
 {
     auto const align = [ & ]( indices & column, bool_t const backward, bool_t const order )
@@ -137,6 +138,8 @@ void_t arrange_rows( layout_nodes & nodes, motor::vector< indices > & columns )
         for( auto i = columns.rbegin(); i != columns.rend(); ++i ) align( *i, true, false );
     }
 }
+
+//********************************************************************
 // Named sheets are hash maps. Keep their display order independent of the
 // bucket order, while preserving the insertion order of indexed sheets.
 template < typename T, typename F >
@@ -150,6 +153,7 @@ void_t visit( motor::wire::sheet< T, true > & sheet, F const & f )
     for( auto const & entry : entries ) f( entry.first, entry.second );
 }
 
+//********************************************************************
 template < typename T, typename F >
 void_t visit( motor::wire::sheet< T, false > & sheet, F const & f )
 {
@@ -164,6 +168,7 @@ graph_view_wire::graph_view_wire( void_t ) noexcept = default;
 graph_view_wire::graph_view_wire( this_rref_t rhv ) noexcept = default;
 graph_view_wire::~graph_view_wire( void_t ) noexcept = default;
 
+//********************************************************************
 void_t graph_view_wire::draw_view_modes( void_t ) noexcept
 {
     ImGui::PushID( this );
@@ -176,6 +181,7 @@ void_t graph_view_wire::draw_view_modes( void_t ) noexcept
     ImGui::PopID();
 }
 
+//********************************************************************
 void_t graph_view_wire::collect_slots( graph_viewer_ref_t gv,
     motor::wire::inode::tier_builder_t::build_result_in_t graph,
     motor::hash_map< motor::wire::inode_mtr_t, size_t > const & viewer_ids ) noexcept
@@ -228,6 +234,7 @@ void_t graph_view_wire::collect_slots( graph_viewer_ref_t gv,
     }
 }
 
+//********************************************************************
 void_t graph_view_wire::connect_slots( graph_viewer_ref_t gv, size_t const first ) noexcept
 {
     constexpr size_t invalid = graph_viewer::invalid;
@@ -291,6 +298,7 @@ void_t graph_view_wire::connect_slots( graph_viewer_ref_t gv, size_t const first
     }
 }
 
+//********************************************************************
 void_t graph_view_wire::build( graph_viewer_ref_t gv, motor::wire::inode_mtr_t start_node,
     motor::math::vec2f_t const offset ) noexcept
 {
@@ -380,6 +388,7 @@ void_t graph_view_wire::build( graph_viewer_ref_t gv, motor::wire::inode_mtr_t s
     _measure_columns = true;
 }
 
+//********************************************************************
 void_t graph_view_wire::place_columns( graph_viewer_ref_t gv, bool_t const measure ) noexcept
 {
     if( _columns.empty() || _columns.front().front() >= gv._nodes.size() ) return;
@@ -405,6 +414,7 @@ void_t graph_view_wire::place_columns( graph_viewer_ref_t gv, bool_t const measu
     }
 }
 
+//********************************************************************
 void_t graph_view_wire::visualize( graph_viewer_ref_t gv ) noexcept
 {
     // Resolve the actual font metrics before drawing links. Subsequent
@@ -433,6 +443,7 @@ void_t graph_view_wire::visualize( graph_viewer_ref_t gv ) noexcept
     ImGui::PopClipRect();
 }
 
+//********************************************************************
 void_t graph_view_wire::draw_connections( graph_viewer_ref_t gv ) const noexcept
 {
     auto const draw = [ & ]( connection const & c, ImColor const color, float_t const thickness )
@@ -487,6 +498,7 @@ void_t graph_view_wire::draw_connections( graph_viewer_ref_t gv ) const noexcept
     if( highlight ) draw( _connections[ gv._highlight ], ImColor( 255, 221, 100 ), 3.5f );
 }
 
+//********************************************************************
 void_t graph_view_wire::clear( graph_viewer_ref_t gv ) noexcept
 {
     _measure_columns = false;

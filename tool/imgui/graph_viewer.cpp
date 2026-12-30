@@ -273,6 +273,7 @@ bool_t graph_viewer::draw_node( size_t const idx ) noexcept
     return true;
 }
 
+//********************************************************************
 void_t graph_viewer::find_slot( void_t ) noexcept
 {
     _highlight = invalid;
@@ -301,6 +302,7 @@ void_t graph_viewer::find_slot( void_t ) noexcept
     }
 }
 
+//********************************************************************
 void_t graph_viewer::draw_slots( node_entry const & node, bool_t const output ) noexcept
 {
     auto const & list = output ? node.outputs : node.inputs;
