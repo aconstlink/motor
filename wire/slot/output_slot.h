@@ -7,6 +7,8 @@
 
 #include <motor/memory/global.h>
 
+#include <algorithm>
+
 namespace motor::wire
 {
 
