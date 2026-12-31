@@ -60,11 +60,8 @@ inode::this_mtr_t inode::then( this_mtr_safe_t other ) noexcept
         _task->then( motor::share( other->task() ) );
     }
 
-    // The outgoing edge retains the target even when it already existed.
-    auto * const next = other.mtr();
-    motor::release( other );
-
-    return next;
+    // The outgoing edge retains the successor for chained calls to then().
+    return motor::release( motor::move( other ) ).mtr();
 }
 
 //*****************************************************

@@ -2,6 +2,7 @@
 
 #include <motor/base/types.hpp>
 
+#include <cstring>
 #include <vector>
 #include <mutex>
 #include <iostream>
