@@ -312,61 +312,43 @@ motor::format::future_item_t cgltf_module::import_from( motor::io::location_cref
             return motor::shared( motor::format::status_item_t( "[cgltf] : import failed." ) );
         }
 
-        // before starting to create anything, load the buffers data
-        // the following section loads the .bin files.
+        // Resolve external buffers relative to the glTF file in the database.
         {
-            struct user_data
+            cgltf_options opts{};
+            opts.file.user_data = db;
+            opts.file.read = []( cgltf_memory_options const * const,
+                                 cgltf_file_options const * const file_options,
+                                 char_cptr_t const path, cgltf_size * const size,
+                                 void_ptr_t * const data )
             {
-                motor::io::location_cref_t loc;
-                motor::io::database_mtr_t db;
-            };
+                auto * const database =
+                    static_cast< motor::io::database_ptr_t >( file_options->user_data );
 
-            user_data ud__ = { loc, db };
+                // cgltf has already combined the model directory with the buffer URI.
+                auto const buffer_location = motor::io::location_t::from_path( path );
+                auto access = database->load( buffer_location );
 
-            using cgltf_read_funk_t =
-                cgltf_result ( * )( const struct cgltf_memory_options * memory_options,
-                    const struct cgltf_file_options * file_options, const char * path,
-                    cgltf_size * size, void ** data );
+                motor::string_t buffer;
+                auto const loaded = access.wait_for_operation(
+                    [ & ]( char_cptr_t const bytes, size_t const sib, motor::io::result const )
+                { buffer = motor::string_t( bytes, sib ); } );
 
-            cgltf_read_funk_t read = []( const struct cgltf_memory_options * memory_options,
-                                         const struct cgltf_file_options * file_options,
-                                         const char * path, cgltf_size * size, void ** data )
-            {
-                user_data * ud = (user_data *)( file_options->user_data );
-
-                auto const new_loc =
-                    ud->loc.sub_location( -2 ) + motor::io::location_t::from_path( path );
-
-                motor::io::database_t::cache_access_t ca = ud->db->load( new_loc );
-
-                motor::string_t the_data;
-                auto const res = ca.wait_for_operation(
-                    [ & ]( char_cptr_t data, size_t const sib, motor::io::result const )
-                { the_data = motor::string_t( data, sib ); } );
-
-                if( !res )
+                if( !loaded )
                 {
                     motor::log::global_t::error(
-                        "[cgltf] : can not load location " + new_loc.as_string() );
+                        "[cgltf] : can not load location " + buffer_location.as_string() );
                     return cgltf_result_file_not_found;
                 }
 
-                *size = the_data.size();
+                *size = buffer.size();
                 *data = cgltf_default_alloc( nullptr, *size );
-
-                std::memcpy( *data, the_data.data(), *size );
+                std::memcpy( *data, buffer.data(), *size );
 
                 return cgltf_result_success;
             };
 
-            cgltf_options opts = {};
-            cgltf_file_options fro = {};
-            fro.read = cgltf_read_funk_t( read );
-            fro.user_data = &ud__;
-            opts.file = std::move( fro );
-
-            auto const path = motor::filesystem::absolute( loc.as_path() );
-            auto const lres = cgltf_load_buffers( &opts, data, (const char *)path.c_str() );
+            auto const path = loc.as_path().generic_string();
+            auto const lres = cgltf_load_buffers( &opts, data, path.c_str() );
             if( lres != cgltf_result_success )
             {
                 cgltf_free( data );
