@@ -155,7 +155,7 @@ void_t quad::init( size_t const nvs ) noexcept
             array[ 5 ] = 3 ;
         } ) ;
 
-        motor::memory::release_ptr( _rs ) ;
+        motor::memory::release_ptr( _go );
         _go = motor::shared( motor::graphics::geometry_object_t( _name + ".geometry",
             motor::graphics::primitive_type::triangles, std::move( vb ), std::move( ib ) ) ) ;
 
@@ -322,8 +322,6 @@ void_t quad::init( size_t const nvs ) noexcept
             rc.link_geometry( _name + ".geometry" ) ;
             rc.link_shader( _name + ".shader" ) ;
         }
-
-        _ro->remove_variable_sets() ;
 
         for( size_t i = 0 ; i<nvs; ++i )
         {

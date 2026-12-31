@@ -92,7 +92,7 @@ class input_slot : public iinput_slot
         if( _output_slot == s )
         {
             motor::release( motor::move( s ) );
-            return s == nullptr ? false : true;
+            return _output_slot != nullptr;
         }
 
         if( auto * v = dynamic_cast< motor::wire::output_slot< T > * >( s.mtr() ); v != nullptr )
