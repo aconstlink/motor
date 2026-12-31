@@ -11,6 +11,7 @@
 #include <motor/math/vector/vector2.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace motor
@@ -113,7 +114,7 @@ class capture_object : public motor::audio::object
     T get_bin_width_hz( void_t ) const noexcept
     {
         if constexpr( std::is_integral< T >::value )
-            return static_cast< T >( std::floorf( _bin_width_hz ) );
+            return static_cast< T >( std::floor( _bin_width_hz ) );
 
         return static_cast< T >( _bin_width_hz );
     }
