@@ -60,9 +60,8 @@ inode::this_mtr_t inode::then( this_mtr_safe_t other ) noexcept
         _task->then( motor::share( other->task() ) );
     }
 
-    motor::release( other );
-
-    return other;
+    // The outgoing edge retains the successor for chained calls to then().
+    return motor::release( motor::move( other ) ).mtr();
 }
 
 //*****************************************************
