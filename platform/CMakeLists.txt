@@ -79,7 +79,11 @@ elseif( MOTOR_TARGET_OS_LIN )
   #list( APPEND os_libs *** )
 endif()
 
-list( APPEND sources "network/network_module_creator.hpp" )
+list( APPEND sources
+  "network/network_module_creator.hpp"
+  "network/tcp_socket.hpp"
+  "network/tcp_workers.hpp"
+  )
 
 ##
 ## Graphics Section

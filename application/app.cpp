@@ -9,83 +9,107 @@
 #include <motor/profiling/probe_guard.hpp>
 #include <motor/tool/imgui/custom_widgets.h>
 
-using namespace motor::application ;
+#include <algorithm>
+#include <atomic>
+
+using namespace motor::application;
 
 class motor::application::app::_app_client_handler_wrapper : public motor::network::iclient_handler
 {
-    motor::network::iclient_handler_mtr_t _handler ;
-    motor::application::app_ptr_t _app ;
+    motor::network::iclient_handler_mtr_t _handler;
+    motor::application::app_ptr_t _app;
 
-    bool_t _shutdown = false ;
+    std::mutex _callbacks;
+    std::atomic< bool_t > _shutdown{ false };
 
-public:
-
-    _app_client_handler_wrapper( motor::application::app_ptr_t owner, motor::network::iclient_handler_ptr_t hnd ) noexcept :
-        _handler( hnd ), _app( owner ) {}
-
-    _app_client_handler_wrapper( _app_client_handler_wrapper && rhv ) noexcept :
-        _handler( motor::move( rhv._handler ) ), _app( motor::move( rhv._app ) ) {}
-
-    virtual ~_app_client_handler_wrapper( void_t ) noexcept
+    motor::network::user_decision finish_callback(
+        motor::network::user_decision const decision ) noexcept
     {
-        motor::memory::release_ptr( _handler ) ;
-    }
-
-    virtual motor::network::user_decision on_connect( motor::network::connect_result const res, size_t const tries ) noexcept
-    {
-        auto const ret_res = _handler->on_connect( res, tries ) ;
-        if ( ret_res == motor::network::user_decision::shutdown )
+        if( decision == motor::network::user_decision::shutdown && !_shutdown.exchange( true ) )
         {
-            _app->remove( this ) ;
+            _app->remove( this );
         }
-        return ret_res ;
+
+        return is_shutdown() ? motor::network::user_decision::shutdown : decision;
     }
 
-    virtual motor::network::user_decision on_sync( void_t ) noexcept
+  public:
+
+    _app_client_handler_wrapper( motor::application::app_ptr_t const owner,
+        motor::network::iclient_handler_ptr_t const hnd ) noexcept
+        : _handler( hnd ), _app( owner )
     {
-        auto const ret_res = _handler->on_sync() ;
-        if ( ret_res == motor::network::user_decision::shutdown )
-        {
-            _app->remove( this ) ;
-        }
-        return ret_res ;
     }
 
-    virtual motor::network::user_decision on_update( void_t ) noexcept
+    _app_client_handler_wrapper( _app_client_handler_wrapper && rhv ) noexcept
+        : _handler( motor::move( rhv._handler ) ), _app( motor::move( rhv._app ) )
     {
-        auto const ret_res = _handler->on_update() ;
-        if ( ret_res == motor::network::user_decision::shutdown ||
-            _shutdown )
-        {
-            _app->remove( this ) ;
-            return motor::network::user_decision::shutdown ;
-        }
-        return ret_res ;
     }
 
-    virtual void_t on_receive( byte_cptr_t buffer, size_t const sib ) noexcept
+    ~_app_client_handler_wrapper( void_t ) noexcept override
     {
-        _handler->on_receive( buffer, sib ) ;
+        motor::release( motor::move( _handler ) );
     }
 
-    virtual void_t on_received( void_t ) noexcept
+    motor::network::user_decision on_connect(
+        motor::network::connect_result const res, size_t const tries ) noexcept override
     {
-        _handler->on_received() ;
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( is_shutdown() ) return motor::network::user_decision::shutdown;
+
+        return finish_callback( _handler->on_connect( res, tries ) );
     }
 
-    virtual void_t on_send( byte_cptr_t & buffer, size_t & num_sib ) noexcept
+    motor::network::user_decision on_sync( void_t ) noexcept override
     {
-        _handler->on_send( buffer, num_sib ) ;
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( is_shutdown() ) return motor::network::user_decision::shutdown;
+
+        return finish_callback( _handler->on_sync() );
     }
 
-    virtual void_t on_sent( motor::network::transmit_result const res ) noexcept
+    motor::network::user_decision on_update( void_t ) noexcept override
     {
-        _handler->on_sent( res ) ;
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( is_shutdown() ) return motor::network::user_decision::shutdown;
+
+        return finish_callback( _handler->on_update() );
+    }
+
+    void_t on_receive( byte_cptr_t const buffer, size_t const sib ) noexcept override
+    {
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( !is_shutdown() ) _handler->on_receive( buffer, sib );
+    }
+
+    void_t on_received( void_t ) noexcept override
+    {
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( !is_shutdown() ) _handler->on_received();
+    }
+
+    void_t on_send( byte_cptr_t & buffer, size_t & num_sib ) noexcept override
+    {
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( !is_shutdown() ) _handler->on_send( buffer, num_sib );
+    }
+
+    void_t on_sent( motor::network::transmit_result const res ) noexcept override
+    {
+        std::lock_guard< std::mutex > lock( _callbacks );
+        if( !is_shutdown() ) _handler->on_sent( res );
     }
 
     void_t shutdown( void_t ) noexcept
     {
-        _shutdown = true ;
+        // Let any in-flight callback return before app::on_shutdown releases its state.
+        std::lock_guard< std::mutex > lock( _callbacks );
+        _shutdown.store( true );
+    }
+
+    bool_t is_shutdown( void_t ) const noexcept
+    {
+        return _shutdown.load();
     }
 };
 
@@ -564,22 +588,25 @@ bool_t app::carrier_shutdown( void_t ) noexcept
         if ( _destruction_queue.size() > 0 ) return false ;
     }
 
-    // clear out network clients
+    // Detach the clients before releasing handlers that may call back into the app.
+    motor::vector< network_store > networks;
     {
-        for( auto & ns : _networks )
-        {
-            ns.wrapper->shutdown() ;
-            motor::memory::release_ptr( motor::move( ns.wrapper ) ) ;
-        }
+        std::lock_guard< std::mutex > lk( _mtx_networks );
+        if( _shutdown_called ) return true;
+
+        _shutdown_called = true;
+        networks.swap( _networks );
     }
 
-    if ( !_shutdown_called )
+    for( auto & ns : networks )
     {
-        this->on_shutdown() ;
-        _shutdown_called = true ;
+        ns.wrapper->shutdown();
+        motor::release( motor::move( ns.wrapper ) );
     }
 
-    return true ;
+    this->on_shutdown();
+
+    return true;
 }
 
 //**************************************************************************************************************
@@ -778,38 +805,57 @@ void_t app::display_profiling_data( void_t ) noexcept
 }
 
 //************************************************************************
-void_t app::create_tcp_client( motor::string_in_t name, motor::network::ipv4::binding_point_host_in_t bp, 
-    motor::network::iclient_handler_mtr_rref_t handler ) noexcept 
+void_t app::create_tcp_client( motor::string_in_t name,
+    motor::network::ipv4::binding_point_host_in_t bp,
+    motor::network::iclient_handler_mtr_rref_t handler ) noexcept
 {
-    _carrier->network_system()->modules( [&]( motor::network::imodule_mtr_t mod )
+    if( handler == nullptr ) return;
+
+    motor::mtr_release_guard< _app_client_handler_wrapper > wrapper(
+        motor::shared( _app_client_handler_wrapper( this, motor::move( handler ) ),
+            "[app::create_tcp_client] : network_client_handler_wrapper" ) );
+
     {
-         _app_client_handler_wrapper * wrapper = motor::shared( 
-             _app_client_handler_wrapper( this, motor::move(handler) ),
-        "[app::create_tcp_client] : network_client_handler_wrapper" ) ;
+        std::lock_guard< std::mutex > lk( _mtx_networks );
+        if( _shutdown_called ) return;
+    }
 
-        auto const sid = mod->create_tcp_client( { name, bp, motor::share( wrapper ) } ) ;
+    _carrier->network_system()->modules( [ & ]( motor::network::imodule_mtr_t const mod ) noexcept
+    {
+        auto const sid = mod->create_tcp_client( { name, bp, motor::share( &*wrapper ) } );
+        if( sid == motor::network::socket_id_t( -1 ) ) return false;
 
-        if( sid != motor::network::socket_id_t( -1 ) )
+        // The worker can finish before create_tcp_client returns.
         {
-            std::lock_guard< std::mutex > lk( _mtx_networks ) ;
-            _networks.emplace_back( this_t::network_store{ sid, wrapper } ) ;
-            return true ;
+            std::lock_guard< std::mutex > lk( _mtx_networks );
+            if( !_shutdown_called )
+            {
+                if( !wrapper->is_shutdown() )
+                {
+                    _networks.emplace_back( this_t::network_store{ sid, wrapper.move() } );
+                }
+
+                return true;
+            }
         }
-        return false ;
-    } ) ;
+
+        wrapper->shutdown();
+
+        return true;
+    } );
 }
 
 //************************************************************************
-void_t app::remove( _app_client_handler_wrapper * handler ) noexcept 
+void_t app::remove( _app_client_handler_wrapper * const handler ) noexcept
 {
-    std::lock_guard< std::mutex > lk( _mtx_networks ) ;
-
-    auto const iter = std::find_if( _networks.begin(), _networks.end(), [&]( this_t::network_store const & d )
     {
-        return d.wrapper == handler ;
-    } ) ;
+        std::lock_guard< std::mutex > lk( _mtx_networks );
+        auto const iter = std::find_if( _networks.begin(), _networks.end(),
+            [ & ]( this_t::network_store const & d ) { return d.wrapper == handler; } );
 
-    if( iter == _networks.end() ) return ;
-    motor::memory::release_ptr( iter->wrapper ) ;
-    _networks.erase( iter ) ;
+        if( iter == _networks.end() ) return;
+        _networks.erase( iter );
+    }
+
+    motor::memory::release_ptr( handler );
 }
