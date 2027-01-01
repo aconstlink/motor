@@ -76,7 +76,7 @@ APIs and internal systems are still evolving; motor is not a finished SDK.
 
 ## AI Usage
 
-Although I have been coding this engine for years now and I wanted motor to stay an AI free engine, I couldn't resist to take a few "orchistrated" changes. But most of the time I am using it as a sounding board for design ideas, to explore
+Although I have been coding this engine for years now and I wanted motor to stay an AI free engine, I couldn't resist to take a few "orchistrated" changes. Most of the time I am using it as a sounding board for design ideas, to explore
 alternative approaches, and to assist with specific implementation, debugging,
 and testing tasks. 
 
