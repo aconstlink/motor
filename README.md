@@ -76,16 +76,16 @@ APIs and internal systems are still evolving; motor is not a finished SDK.
 
 ## AI Usage
 
-I occasionally use ChatGPT and Codex as sounding boards for design ideas, to explore
+Although I have been coding this engine for years now and I wanted motor to stay an AI free engine, I couldn't resist to take a few "orchistrated" changes. But most of the time I am using it as a sounding board for design ideas, to explore
 alternative approaches, and to assist with specific implementation, debugging,
-and testing tasks. The design and development of motor remain a personal,
-hands-on endeavor.
+and testing tasks. 
 
-To be perfectly honest, ChatGPT is the programming buddy I'd always wanted
-but could never find!
-
-See [AI contributions to motor](docs/ai-contributions.md) for a breakdown by
+For maximum transparency, ChatGPT assembled a list of [AI contributions to motor](docs/ai-contributions.md) for a breakdown by
 subsystem, with examples and links to the commits.
+
+Although, the changes might look a lot, be asured, those are just the drop in the ocean! 
+
+But still to be perfectly honest, ChatGPT is the programming buddy I'd always wanted but could never find!
 
 ## License
 
