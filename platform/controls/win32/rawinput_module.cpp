@@ -65,8 +65,9 @@ namespace this_file
     typedef motor::controls::components::key_state key_state_t ;
     typedef motor::controls::types::ascii_keyboard_t layout_t ;
 
-    static ascii_key_t map_virtual_keycode_to_ascii_key( WPARAM const wparam )
+    static ascii_key_t map_virtual_keycode_to_ascii_key( RAWKEYBOARD const & input )
     {
+        auto const wparam = input.VKey;
         if( wparam >= 0x30 && wparam <= 0x39 )
         {
             size_t dif = size_t( wparam - 0x30 ) ;
@@ -104,15 +105,26 @@ namespace this_file
         case VK_UP: return ascii_key_t::arrow_up ;
         case VK_RIGHT: return ascii_key_t::arrow_right ;
         case VK_DOWN: return ascii_key_t::arrow_down ;
-        case VK_SHIFT: return ascii_key_t::shift_left ;
-        case VK_LSHIFT: return ascii_key_t::shift_left ;
-        case VK_RSHIFT: return ascii_key_t::shift_right ;
+        case VK_SHIFT:
+            return MapVirtualKeyW( input.MakeCode, MAPVK_VSC_TO_VK_EX ) == VK_RSHIFT
+                       ? ascii_key_t::shift_right
+                       : ascii_key_t::shift_left;
+        case VK_LSHIFT:
+            return ascii_key_t::shift_left;
+        case VK_RSHIFT:
+            return ascii_key_t::shift_right;
         case VK_MENU:
-        case VK_LMENU: return ascii_key_t::alt_left ;
-        case VK_RMENU: return ascii_key_t::alt_right ;
-        case VK_CONTROL: return ascii_key_t::ctrl_left ;
-        case VK_LCONTROL: return ascii_key_t::ctrl_left ;
-        case VK_RCONTROL: return ascii_key_t::ctrl_right ;
+            return ( input.Flags & RI_KEY_E0 ) ? ascii_key_t::alt_right : ascii_key_t::alt_left;
+        case VK_LMENU:
+            return ascii_key_t::alt_left;
+        case VK_RMENU:
+            return ascii_key_t::alt_right;
+        case VK_CONTROL:
+            return ( input.Flags & RI_KEY_E0 ) ? ascii_key_t::ctrl_right : ascii_key_t::ctrl_left;
+        case VK_LCONTROL:
+            return ascii_key_t::ctrl_left;
+        case VK_RCONTROL:
+            return ascii_key_t::ctrl_right;
         case VK_ADD: return ascii_key_t::num_add ;
         case VK_SUBTRACT: return ascii_key_t::num_sub ;
         case VK_OEM_PERIOD: return ascii_key_t::point ;
@@ -122,17 +134,6 @@ namespace this_file
 
         default: return ascii_key_t::none ;
         }
-    }
-
-    /// map with window message
-    static key_state_t map_key_state_raw_wm_for_vzt_device( UINT const msg )
-    {
-        switch( msg )
-        {
-        case WM_KEYUP: return key_state_t::released;
-        case WM_KEYDOWN: return key_state_t::pressed ;
-        }
-        return key_state_t::none ;
     }
 }
 
@@ -485,12 +486,14 @@ bool_t rawinput_module::handle_input_event( HWND hwnd, UINT msg, WPARAM wParam, 
     {
         std::lock_guard< std::mutex > lk( _buffer_mtx ) ;
 
-        _ascii_keyboard_keys.push_back( ascii_keyboard_key_item_t(
-            this_file::map_virtual_keycode_to_ascii_key( raw->data.keyboard.VKey ),
-            this_file::map_key_state_raw_wm_for_vzt_device( raw->data.keyboard.Message )
-        ) ) ;
+        // The break flag covers both regular and system keys (including Alt).
+        auto const & input = raw->data.keyboard;
+        auto const state = ( input.Flags & RI_KEY_BREAK ) ? this_file::key_state_t::released
+                                                          : this_file::key_state_t::pressed;
+        _ascii_keyboard_keys.emplace_back(
+            this_file::map_virtual_keycode_to_ascii_key( input ), state );
 
-        return true ;
+        return true;
     }
 
     return true ;

@@ -927,174 +927,118 @@ bool_t frontend::update( motor::controls::three_device_borrow_t::mtr_t dev ) noe
 }
 
 //****
-void_t frontend::update( motor::controls::ascii_device_borrow_t::mtr_t dev ) noexcept
+void_t frontend::update( motor::controls::ascii_device_borrow_t::mtr_t const dev ) noexcept
 {
-    auto * old_ctx = ImGui::GetCurrentContext() ;
-    ImGui::SetCurrentContext( _ctx ) ;
+    if( dev == nullptr ) return;
 
-    using ks_t = motor::controls::components::key_state ;
-    using device_type_t = motor::controls::types::ascii_keyboard_t ;
-    using key_t = device_type_t::ascii_key ;
+    auto * const old_ctx = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext( _ctx );
 
-    // handle keyboard
-    if( dev == nullptr ) return ;
+    using ks_t = motor::controls::components::key_state;
+    using device_type_t = motor::controls::types::ascii_keyboard_t;
+    using key_t = device_type_t::ascii_key;
 
-    ImGuiIO& io = ImGui::GetIO();
-    //io.ClearInputKeys() ;
+    device_type_t const keyboard( dev );
+    auto & io = ImGui::GetIO();
 
-    motor::controls::types::ascii_keyboard_t keyboard( dev ) ;
+    auto const down = []( ks_t const state )
+    {
+        return state == ks_t::pressed || state == ks_t::pressing;
+    };
 
-    bool_t shift = false ;
-    bool_t alt = false ;
-    bool_t ctrl = false ;
+    // ImGui derives KeyMods from aggregate events. Submit these before the
+    // associated keys, retaining the physical sides for callers that need them.
+    auto const modifier = [ & ]( ImGuiKey const mod, key_t const left, key_t const right,
+                              ImGuiKey const imgui_left, ImGuiKey const imgui_right )
+    {
+        bool_t const left_down = down( keyboard.get_state( left ) );
+        bool_t const right_down = down( keyboard.get_state( right ) );
+        bool_t const active = left_down || right_down;
+        io.AddKeyEvent( mod, active );
+        io.AddKeyEvent( imgui_left, left_down );
+        io.AddKeyEvent( imgui_right, right_down );
+        return active;
+    };
 
+    bool_t const ctrl = modifier(
+        ImGuiMod_Ctrl, key_t::ctrl_left, key_t::ctrl_right, ImGuiKey_LeftCtrl, ImGuiKey_RightCtrl );
+    bool_t const shift = modifier( ImGuiMod_Shift, key_t::shift_left, key_t::shift_right,
+        ImGuiKey_LeftShift, ImGuiKey_RightShift );
+    bool_t const alt = modifier(
+        ImGuiMod_Alt, key_t::alt_left, key_t::alt_right, ImGuiKey_LeftAlt, ImGuiKey_RightAlt );
+
+    // A shortcut must not leave a character queued after Ctrl is released.
+    // Ctrl+Alt can produce text on layouts with AltGr.
+    bool_t const allow_text = !ctrl || alt;
     for( size_t i = 0; i < size_t( key_t::num_keys ); ++i )
     {
-        auto const ks = keyboard.get_state( key_t( i ) ) ;
+        auto const key = key_t( i );
+        auto const state = keyboard.get_state( key );
+        if( state == ks_t::none ) continue;
 
-        if( ks == ks_t::none ) continue ;
+        ImGuiKey target = ImGuiKey_None;
+        char_t character = 0;
+        if( device_type_t::is_key_character( key ) )
+        {
+            target = ImGuiKey( ImGuiKey_A + ( i - size_t( key_t::a ) ) );
+            device_type_t::convert_key_to_ascii_char( shift, key, character );
+        }
+        else if( device_type_t::is_key_number( key ) )
+        {
+            target = ImGuiKey( ImGuiKey_0 + ( i - size_t( key_t::k_0 ) ) );
+            device_type_t::convert_key_to_ascii_number( alt, shift, key, character );
+        }
+        else if( device_type_t::is_key_num_number( key ) )
+        {
+            target = ImGuiKey( ImGuiKey_Keypad0 + ( i - size_t( key_t::num_0 ) ) );
+            device_type_t::convert_key_to_ascii_num_number( key, character );
+        }
+        else if( key >= key_t::f1 && key <= key_t::f12 )
+        {
+            target = ImGuiKey( ImGuiKey_F1 + ( i - size_t( key_t::f1 ) ) );
+        }
+        else
+        {
+            switch( key )
+            {
+            case key_t::k_return:
+                target = ImGuiKey_Enter;
+                break;
+            case key_t::escape:
+                target = ImGuiKey_Escape;
+                break;
+            case key_t::back_space:
+                target = ImGuiKey_Backspace;
+                break;
+            case key_t::space:
+                target = ImGuiKey_Space;
+                character = ' ';
+                break;
+            case key_t::minus:
+                target = ImGuiKey_Minus;
+                character = shift ? '_' : '-';
+                break;
+            case key_t::point:
+                target = ImGuiKey_Period;
+                character = '.';
+                break;
+            case key_t::komma:
+                target = ImGuiKey_Comma;
+                character = ',';
+                break;
+            case key_t::plus:
+                character = '+';
+                break;
+            default:
+                continue;
+            }
+        }
 
-        if( key_t(i) == key_t::shift_left )
-        {
-            io.AddKeyEvent( ImGuiKey_LeftShift, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            shift = ks == ks_t::pressed || ks == ks_t::pressing ;
-            //io.KeyShift = ks == ks_t::pressed || ks == ks_t::pressing ;
-        }
-        else if( key_t(i) == key_t::shift_right )
-        {
-            io.AddKeyEvent( ImGuiKey_RightShift, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            shift = ks == ks_t::pressed || ks == ks_t::pressing ;
-            io.KeyShift = ks == ks_t::pressed || ks == ks_t::pressing ;
-        }
-        else if( key_t(i) == key_t::ctrl_left )
-        {
-            io.AddKeyEvent( ImGuiKey_LeftCtrl, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            ctrl = ks == ks_t::pressed || ks == ks_t::pressing ;
-            io.KeyCtrl = ks == ks_t::pressed || ks == ks_t::pressing ;
-        }
-        else if( key_t(i) == key_t::ctrl_right )
-        {
-            io.AddKeyEvent( ImGuiKey_RightCtrl, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            ctrl = ks == ks_t::pressed || ks == ks_t::pressing ;
-            io.KeyCtrl = ks == ks_t::pressed || ks == ks_t::pressing ;
-        }
-        else if( key_t(i) == key_t::alt_left )
-        {
-            io.AddKeyEvent( ImGuiKey_LeftAlt, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            alt = ks == ks_t::pressed || ks == ks_t::pressing ;
-            io.KeyAlt = ks == ks_t::pressed || ks == ks_t::pressing ;
-        }
-        else if( key_t(i) == key_t::alt_right )
-        {
-            io.AddKeyEvent( ImGuiKey_RightAlt, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            alt = ks == ks_t::pressed || ks == ks_t::pressing ;
-            io.KeyAlt = ks == ks_t::pressed || ks == ks_t::pressing ;
-        }
+        if( target != ImGuiKey_None ) io.AddKeyEvent( target, down( state ) );
+        if( allow_text && state == ks_t::pressed && character != 0 )
+            io.AddInputCharacter( character );
     }
-
-    for( size_t i = 0; i < size_t( key_t::num_keys ); ++i )
-    {
-        auto const ks = keyboard.get_state( key_t( i ) ) ;
-
-        if( ks == ks_t::none ) continue ;
-        
-        if( device_type_t::is_key_character( key_t(i) ) )
-        {
-            auto const ik = (ImGuiKey)( size_t( ImGuiKey_A ) + size_t( key_t::z ) - i ) ;
-            io.AddKeyEvent( ik, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-            
-            if( ks == ks_t::pressed )
-            {
-                char_t c ;
-                device_type_t::convert_key_to_ascii_char( shift, key_t( i ), c ) ;
-                io.AddInputCharacter( c ) ;
-            }
-        }
-        else if( device_type_t::is_key_number( key_t(i) ) )
-        {
-            auto const ik = (ImGuiKey)( size_t( ImGuiKey_0 ) + size_t( key_t::k_9 ) - i ) ;
-            io.AddKeyEvent( ik, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-
-            if( ks == ks_t::pressed )
-            {
-                char_t c ;
-                device_type_t::convert_key_to_ascii_number( alt, shift, key_t( i ), c ) ;
-                io.AddInputCharacter( c ) ;
-            }
-        }        
-        else if( device_type_t::is_key_num_number( key_t(i) ) )
-        {
-            auto const ik = (ImGuiKey)( size_t( ImGuiKey_0 ) + size_t( key_t::num_9 ) - i ) ;
-            io.AddKeyEvent( ik, ks == ks_t::pressed || ks == ks_t::pressing ) ;
-
-            if( ks == ks_t::pressed )
-            {
-                char_t c ;
-                device_type_t::convert_key_to_ascii_num_number( key_t( i ), c ) ;
-                io.AddInputCharacter( c ) ;
-            }
-        }
-        else if( ks != ks_t::none && ks != ks_t::pressing )
-        {
-            size_t ii = ImGuiKey_None ;
-            if( key_t(i) == key_t::space  ) 
-            {
-                ii = ImGuiKey_Space ;
-                if( ks == ks_t::pressed )
-                    io.AddInputCharacter( ' ' ) ;
-            }
-            else if( key_t(i) == key_t::k_return ) 
-            {
-                ii = ImGuiKey_Enter ;
-            }
-            else if( key_t(i) == key_t::escape ) 
-            {
-                ii = ImGuiKey_Escape ;
-            }
-            else if( key_t(i) == key_t::back_space ) 
-            {
-                ii = ImGuiKey_Backspace ;
-            }
-            else if( key_t(i) == key_t::minus && shift) 
-            {
-                ii = ImGuiKey_Minus ;
-                if( ks == ks_t::pressed )
-                    io.AddInputCharacter( '_' ) ;
-            }
-            else if( key_t(i) == key_t::minus ) 
-            {
-                ii = ImGuiKey_Minus ;
-                if( ks == ks_t::pressed )
-                    io.AddInputCharacter( '-' ) ;
-            }
-            else if( key_t(i) == key_t::point )
-            {
-                ii = ImGuiKey_Period ;
-                if ( ks == ks_t::pressed )
-                    io.AddInputCharacter( '.' ) ;
-            }
-            else if ( key_t( i ) == key_t::komma )
-            {
-                ii = ImGuiKey_Comma ;
-                if ( ks == ks_t::pressed )
-                    io.AddInputCharacter( ',' ) ;
-            }
-            else if( key_t(i) == key_t::plus) 
-            {
-                if( ks == ks_t::pressed )
-                    io.AddInputCharacter( '+' ) ;
-            }
-            else if( key_t(i) >= key_t::f1 && key_t( i ) <= key_t::f12 )
-            {
-                ii = ImGuiKey_F1 + i - size_t( key_t::f1 ) ;
-            }
-            
-
-            io.AddKeyEvent( (ImGuiKey)ii, ks == ks_t::pressed ) ;
-        }
-    }
-
-    ImGui::SetCurrentContext( old_ctx ) ;
+    ImGui::SetCurrentContext( old_ctx );
 }
 
 //****

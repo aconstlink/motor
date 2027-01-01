@@ -57,6 +57,11 @@ namespace this_file
         case XK_Shift_R: return ascii_key_t::shift_right ;
         case XK_Control_L: return ascii_key_t::ctrl_left ;
         case XK_Control_R: return ascii_key_t::ctrl_right ;
+        case XK_Alt_L:
+            return ascii_key_t::alt_left;
+        case XK_Alt_R:
+        case XK_ISO_Level3_Shift:
+            return ascii_key_t::alt_right;
         case XK_KP_Add: return ascii_key_t::num_add ;
         case XK_KP_Subtract: return ascii_key_t::num_sub ;
         case XK_Menu: return ascii_key_t::context ;
