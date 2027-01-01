@@ -29,6 +29,8 @@ set( sources
     "imgui/player_controller.cpp"
     "imgui/engine_profiling.h"
     "imgui/engine_profiling.cpp"
+    "imgui/profiling_timeline.h"
+    "imgui/profiling_timeline.cpp"
     "imgui/canvas_2d.h"
     "imgui/canvas_2d.cpp"
     "imgui/graph_viewer.h"
