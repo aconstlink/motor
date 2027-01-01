@@ -11,11 +11,11 @@
 
 namespace motor
 {
-    namespace profiling
-    {
-        using namespace motor::core ;
-        using namespace motor::core::types ;
+namespace profiling
+{
+using namespace motor::core;
+using namespace motor::core::types;
 
-        using clock_t = std::chrono::high_resolution_clock ;
-    }
-}
+using clock_t = std::chrono::steady_clock;
+} // namespace profiling
+} // namespace motor
