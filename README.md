@@ -84,6 +84,9 @@ hands-on endeavor.
 To be perfectly honest, ChatGPT is the programming buddy I'd always wanted
 but could never find!
 
+See [AI contributions to motor](docs/ai-contributions.md) for a breakdown by
+subsystem, with examples and links to the commits.
+
 ## License
 
 MIT License.
