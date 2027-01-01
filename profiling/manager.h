@@ -24,7 +24,9 @@ enum class probe_type : uint8_t
     scope,
     lock_acquire,
     wait,
-    idle
+    idle,
+    phase,
+    marker
 };
 
 class MOTOR_PROFILING_API manager
@@ -48,6 +50,8 @@ class MOTOR_PROFILING_API manager
     std::mutex _mtx_dp;
     size_t _dp_ridx = 0;
     data_points_t _data_points[ 2 ];
+
+    void_t append( data_point_cref_t point ) noexcept;
 
     size_t dp_widx( void_t ) const noexcept
     {
@@ -120,6 +124,7 @@ class MOTOR_PROFILING_API manager
 
     size_t begin_probe( size_t const id ) noexcept;
     void_t end_probe( size_t const idx ) noexcept;
+    void_t mark( size_t const id ) noexcept;
 
   public:
 

@@ -31,12 +31,21 @@ class MOTOR_TOOL_API profiling_timeline
         size_t id;
         double_t begin;
         double_t end;
+        std::thread::id source;
         size_t depth = 0;
         double_t self = 0.0;
     };
 
+    enum class lane
+    {
+        phase,
+        marker,
+        thread
+    };
+
     struct track
     {
+        lane group;
         std::thread::id tid;
         motor::string_t label;
         motor::string_t thread_id;
@@ -58,6 +67,9 @@ class MOTOR_TOOL_API profiling_timeline
     bool_t _live = true;
     bool_t _panning = false;
     bool_t _limited = false;
+    bool_t _show_phases = true;
+    bool_t _show_markers = true;
+    bool_t _show_guides = true;
 
     struct selection
     {
@@ -76,6 +88,8 @@ class MOTOR_TOOL_API profiling_timeline
 
   private:
 
+    track & find_track( site const & info, std::thread::id const tid ) noexcept;
+    bool_t visible( lane const group ) const noexcept;
     void_t draw_plot( float_t const height ) noexcept;
     void_t draw_details( selection const & ) const noexcept;
     void_t set_view( double_t const left, double_t const span ) noexcept;

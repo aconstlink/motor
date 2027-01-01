@@ -183,15 +183,24 @@ void_t manager::end_probe( size_t const idx ) noexcept
 
     auto const dur = std::chrono::duration_cast< std::chrono::nanoseconds >( end - pd.tp );
 
-    // place data point
-    {
-        std::lock_guard< std::mutex > lk( _mtx_dp );
+    this_t::append( { pd.probe_id, dur, pd.tp, pd.tid } );
+}
 
-        auto & dps = _data_points[ this_t::dp_widx() ];
+//************************************************************
+void_t manager::mark( size_t const id ) noexcept
+{
+    // An instant needs neither a live probe slot nor a matching end event.
+    this_t::append( { id, {}, motor::profiling::clock_t::now(), std::this_thread::get_id() } );
+}
 
-        if( dps.capacity() == dps.size() ) dps.reserve( dps.size() + 1000 );
-        dps.emplace_back( this_t::data_point_t{ pd.probe_id, dur, pd.tp, pd.tid } );
-    }
+//************************************************************
+void_t manager::append( data_point_cref_t point ) noexcept
+{
+    std::lock_guard< std::mutex > lk( _mtx_dp );
+    auto & dps = _data_points[ this_t::dp_widx() ];
+
+    if( dps.capacity() == dps.size() ) dps.reserve( dps.size() + 1000 );
+    dps.push_back( point );
 }
 
 //************************************************************
