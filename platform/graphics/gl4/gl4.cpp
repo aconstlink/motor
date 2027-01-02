@@ -822,7 +822,7 @@ struct gl4_backend::pimpl
         {
             _feedbacks.for_each( [ & ]( gl4_pimpl_data::feedback_data_ref_t d )
             {
-                for( size_t rw = 0; rw < 2; ++rw )
+                for( size_t rw = 0; rw < d.num_buffer_sets; ++rw )
                 {
                     auto & buffer = d._buffers[ rw ];
                     buffer.qid = GLuint( -1 );
@@ -1238,6 +1238,7 @@ struct gl4_backend::pimpl
                     return false;
                 }
                 rd->tf_ids.emplace_back( idx );
+                _feedbacks.access( idx )->add_render_data_id( rd.oid() );
             }
         }
 
@@ -1864,8 +1865,14 @@ struct gl4_backend::pimpl
         size_t const req_buffers =
             std::min( obj.num_buffers(), gl4_pimpl_data::feedback_data::buffer::max_buffers );
 
-        // rw : read/write - ping pong buffers
-        for( size_t rw = 0; rw < 2; ++rw )
+        // A mode change replaces the storage while preserving the streamout links.
+        if( fbd->num_buffer_sets != 0 && fbd->num_buffer_sets != obj.num_buffer_sets() )
+        {
+            this_t::release_tf_geometries( *fbd );
+            fbd->invalidate( fbd.name() );
+        }
+        fbd->num_buffer_sets = obj.num_buffer_sets();
+        for( size_t rw = 0; rw < fbd->num_buffer_sets; ++rw )
         {
             auto & buffer = fbd->_buffers[ rw ];
 
@@ -1894,7 +1901,7 @@ struct gl4_backend::pimpl
                     [ & ]( gl4_pimpl_data::geo_data_ref_t d ) { buffer.bids[ i ] = d.vb_id; } );
             }
 
-            // we just always gen max buffers tex ids
+            if( buffer.tids[ 0 ] == GLuint( -1 ) )
             {
                 glGenTextures( gl4_pimpl_data::feedback_data::buffer::max_buffers, buffer.tids );
                 if( gl4_log_error3( "glGenTextures", obj ) ) return false;
@@ -1929,24 +1936,40 @@ struct gl4_backend::pimpl
     }
 
     //****************************************************************************************
+    void_t release_tf_geometries( gl4_pimpl_data::feedback_data_ref_t d ) noexcept
+    {
+        for( size_t rw = 0; rw < d.num_buffer_sets; ++rw )
+        {
+            for( auto const gid : d._buffers[ rw ].gids )
+            {
+                if( gid == size_t( -1 ) ) continue;
+
+                // Replay VAOs retain the old VBO even when its geometry id is reused.
+                for( auto const rid : d.rd_ids )
+                {
+                    auto rd = _renders.access( rid );
+                    if( !rd ) continue;
+                    for( auto & link : rd->geo_to_vaos )
+                    {
+                        if( link.gid != gid ) continue;
+                        if( _cur_vao == link.vao ) _cur_vao = GLuint( -1 );
+                        glDeleteVertexArrays( 1, &link.vao );
+                        gl4_log_error( "glDeleteVertexArrays" );
+                        link = { size_t( -1 ), GLuint( -1 ) };
+                    }
+                }
+                this_t::release_geometry( gid );
+            }
+        }
+    }
+
+    //****************************************************************************************
     bool_t release_tf_data( size_t const oid ) noexcept
     {
         _feedbacks.access( oid, [ & ]( gl4_pimpl_data::feedback_data_ref_t d )
         {
-            for( size_t rw = 0; rw < 2; ++rw )
-            {
-                auto & buffer = d._buffers[ rw ];
-
-                for( GLuint i = 0; i < gl4_pimpl_data::feedback_data_t::buffer::max_buffers; ++i )
-                {
-                    if( buffer.gids[ i ] == size_t( -1 ) ) break;
-
-                    this_t::release_geometry( buffer.gids[ i ] );
-
-                    buffer.bids[ i ] = GLuint( -1 );
-                    buffer.sibs[ i ] = 0;
-                }
-            }
+            this_t::release_tf_geometries( d );
+            d.rd_ids.clear();
         } );
         return _feedbacks.invalidate( oid );
     }
@@ -1957,12 +1980,19 @@ struct gl4_backend::pimpl
         auto const [ a, b ] = _feedbacks.access< bool_t >( obj.get_oid( _bid ),
             [ & ]( gl4_pimpl_data::feedback_data_ref_t data )
         {
-            for( size_t rw = 0; rw < 2; ++rw )
+            if( data.num_buffer_sets != obj.num_buffer_sets() )
+            {
+                motor::log::global::error< 1024 >(
+                    "[gl4] : configure streamout [%s] to change buffering", obj.name().c_str() );
+                return false;
+            }
+            for( size_t rw = 0; rw < data.num_buffer_sets; ++rw )
             {
                 auto & buffer = data._buffers[ rw ];
 
                 size_t i = 0;
-                while( buffer.bids[ i ] != GLuint( -1 ) )
+                while( i < gl4_pimpl_data::feedback_data::buffer::max_buffers &&
+                       buffer.bids[ i ] != GLuint( -1 ) )
                 {
                     // bind buffer
                     {
@@ -2006,7 +2036,7 @@ struct gl4_backend::pimpl
                 if( gl4_log_error3( "glBindBuffer", obj ) ) return false;
             }
 
-            for( size_t rw = 0; rw < 2; ++rw )
+            for( size_t rw = 0; rw < data.num_buffer_sets; ++rw )
             {
                 auto & buffer = data._buffers[ rw ];
 
@@ -2407,12 +2437,8 @@ struct gl4_backend::pimpl
                 }
 
                 bool const found = _feedbacks.access_by_name( var->get().name(),
-                    [ & ]( size_t const id, gl4_pimpl_data::feedback_data_ref_t data )
-                {
-                    entry.so_id = id;
-                    entry.tex_id[ 0 ] = data._buffers[ 0 ].tids[ 0 ];
-                    entry.tex_id[ 1 ] = data._buffers[ 1 ].tids[ 0 ];
-                } );
+                    [ & ]( size_t const id, gl4_pimpl_data::feedback_data_ref_t )
+                    { entry.so_id = id; } );
 
                 if( !found )
                 {
@@ -2553,12 +2579,8 @@ struct gl4_backend::pimpl
                     gl4_pimpl_data::render_data::uniform_streamout_link link;
 
                     auto const res = _feedbacks.access_by_name( tx_name,
-                        [ & ]( size_t const id_, gl4_pimpl_data::feedback_data_ref_t d )
-                    {
-                        link.tex_id[ 0 ] = d._buffers[ 0 ].tids[ 0 ];
-                        link.tex_id[ 1 ] = d._buffers[ 1 ].tids[ 0 ];
-                        link.so_id = id_;
-                    } );
+                        [ & ]( size_t const id_, gl4_pimpl_data::feedback_data_ref_t )
+                        { link.so_id = id_; } );
                     if( !res ) return false;
 
                     link.uniform_id = id++;
@@ -2745,6 +2767,32 @@ struct gl4_backend::pimpl
             return false;
         }
 
+        // A single set cannot simultaneously supply replay data, counts or a buffer texture.
+        if( _tf_active_id != size_t( -1 ) )
+        {
+            auto target = _feedbacks.access( _tf_active_id );
+            if( target && target->num_buffer_sets == 1 )
+            {
+                bool_t reads_target = tfid == _tf_active_id;
+                if( rd->has_variable_set( varset_id ) )
+                {
+                    auto const & vs = rd->varset_to_idx[ varset_id ];
+                    for( size_t i = vs.streamout_idx_begin; i < vs.streamout_idx_end; ++i )
+                    {
+                        if( rd->var_sets_streamout[ i ].so_id == _tf_active_id ) reads_target = true;
+                    }
+                }
+                if( reads_target )
+                {
+                    motor::log::global::error< 1024 >(
+                        "[gl4] : cannot read and write single-buffered streamout [%s] in one draw",
+                        target.name().c_str() );
+                    this_t::unuse_transform_feedback();
+                    return false;
+                }
+            }
+        }
+
         // we know that gid is cached, so just construct a handle here.
         auto gd = geo_datas_t::handle_t( gid, _geometries );
         if( !gd )
@@ -2915,7 +2963,7 @@ struct gl4_backend::pimpl
                             [ & ](
                                 motor::string_in_t name, gl4_pimpl_data::feedback_data_ref_t tfd )
                         {
-                            GLuint const tid = link.tex_id[ tfd.read_index() ];
+                            GLuint const tid = tfd.read_buffer().tids[ 0 ];
 
                             glActiveTexture( GLenum( GL_TEXTURE0 + tex_unit ) );
                             if( gl4_log_error2( "glActiveTexture", name.c_str() ) ) return false;
@@ -3707,13 +3755,13 @@ motor::graphics::result gl4_backend::render(
 
     // @todo
     // change per object render states here.
-    _pimpl->render( oid, detail.geo, detail.feed_from_streamout, detail.use_streamout_count,
-        detail.varset, (GLsizei)detail.start, (GLsizei)detail.num_elems );
+    auto const rendered = _pimpl->render( oid, detail.geo, detail.feed_from_streamout,
+        detail.use_streamout_count, detail.varset, (GLsizei)detail.start, (GLsizei)detail.num_elems );
 
     _prepare_draws[ _prepare_draw_idx ] =
         this_t::prepare_draw{ false, size_t( -1 ), size_t( -1 ), size_t( -1 ) };
 
-    return motor::graphics::result::ok;
+    return rendered ? motor::graphics::result::ok : motor::graphics::result::failed;
 }
 
 //***************************************************************************************
@@ -3745,10 +3793,10 @@ motor::graphics::result gl4_backend::render( motor::graphics::render_object_mtr_
 
     // @todo
     // change per object render states here.
-    _pimpl->render( oid, detail.geo, detail.feed_from_streamout, detail.use_streamout_count,
-        detail.varset, (GLsizei)detail.start, (GLsizei)detail.num_elems );
+    auto const rendered = _pimpl->render( oid, detail.geo, detail.feed_from_streamout,
+        detail.use_streamout_count, detail.varset, (GLsizei)detail.start, (GLsizei)detail.num_elems );
 
-    return motor::graphics::result::ok;
+    return rendered ? motor::graphics::result::ok : motor::graphics::result::failed;
 }
 
 //*************************************************************************************

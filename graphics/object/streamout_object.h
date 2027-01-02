@@ -13,7 +13,15 @@ namespace motor
         class MOTOR_GRAPHICS_API streamout_object : public object
         {
             motor_this_typedefs( streamout_object ) ;
-           
+
+        public:
+
+            enum class buffering
+            {
+                single_buffered,
+                double_buffered
+            };
+
         private:
 
             motor::string_t _name ;
@@ -23,6 +31,7 @@ namespace motor
 
             // used for gpu only memory. So buffers do not require any CPU memory.
             size_t _ne = 0 ;
+            buffering _buffering = buffering::double_buffered ;
 
         public:
 
@@ -46,6 +55,7 @@ namespace motor
                 _dbs = rhv._dbs ;
                 _name = rhv._name ;
                 _ne = rhv._ne ;
+                _buffering = rhv._buffering ;
             }
 
             streamout_object( this_rref_t rhv ) noexcept : object( std::move( rhv ) ) 
@@ -53,6 +63,7 @@ namespace motor
                 _dbs = std::move( rhv._dbs ) ;
                 _name = std::move( rhv._name ) ;
                 _ne = rhv._ne ;
+                _buffering = rhv._buffering ;
             }
 
             this_ref_t operator = ( this_cref_t rhv ) noexcept
@@ -62,6 +73,7 @@ namespace motor
                 _dbs = rhv._dbs ;
                 _name = rhv._name ;
                 _ne = rhv._ne ;
+                _buffering = rhv._buffering ;
 
                 return *this ;
             }
@@ -73,11 +85,27 @@ namespace motor
                 _dbs = std::move( rhv._dbs ) ;
                 _name = std::move( rhv._name ) ;
                 _ne = rhv._ne ;
+                _buffering = rhv._buffering ;
 
                 return *this ;
             }
 
         public:
+
+            // Select before configure. A single set cannot be read and written in the same draw.
+            this_ref_t set_buffering( buffering const mode ) noexcept
+            {
+                _buffering = mode ;
+                return *this ;
+            }
+
+            buffering get_buffering( void_t ) const noexcept { return _buffering ; }
+
+            // Each set holds all output streams. Two sets allow ping-pong feedback.
+            size_t num_buffer_sets( void_t ) const noexcept
+            {
+                return _buffering == buffering::single_buffered ? 1 : 2 ;
+            }
 
             size_t num_buffers( void_t ) const noexcept{ return _dbs.size() ; }
 

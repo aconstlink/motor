@@ -130,6 +130,8 @@ struct so_data
 
     static const size_t max_buffers = 4;
     size_t buffers_used = 0;
+    size_t num_buffer_sets = 2;
+    size_t capacity = 0;
 
     typedef struct
     {
@@ -150,11 +152,11 @@ struct so_data
     }
     size_t write_index( void_t ) const noexcept
     {
-        return ( rd_idx + 1 ) % 2;
+        return ( rd_idx + 1 ) % num_buffer_sets;
     }
     void_t swap( void_t ) noexcept
     {
-        rd_idx = ++rd_idx % 2;
+        rd_idx = this_t::write_index();
     }
 
     buffer_t & read_buffer( void_t ) noexcept
@@ -185,13 +187,11 @@ struct so_data
         elements = std::move( rhv.elements );
         buffers_used = rhv.buffers_used;
 
-        for( size_t b = 0; b < 2; ++b )
+        num_buffer_sets = rhv.num_buffer_sets;
+        capacity = rhv.capacity;
+        for( size_t b = 0; b < num_buffer_sets; ++b )
         {
-            for( size_t i = 0; i < buffers_used; ++i )
-            {
-                _ping_pong[ b ].buffers[ i ] = std::move( rhv._ping_pong[ b ].buffers[ i ] );
-                _ping_pong[ b ].query = std::move( rhv._ping_pong[ b ].query );
-            }
+            _ping_pong[ b ] = std::move( rhv._ping_pong[ b ] );
         }
 
         rd_idx = rhv.rd_idx;
@@ -244,16 +244,15 @@ struct so_data
     {
         elements.clear();
 
-        for( size_t b = 0; b < 2; ++b )
+        for( size_t b = 0; b < num_buffer_sets; ++b )
         {
-            for( size_t i = 0; i < buffers_used; ++i )
-            {
-                _ping_pong[ b ].buffers[ i ].invalidate();
-                _ping_pong[ b ].query.invalidate();
-            }
+            _ping_pong[ b ] = buffer_t{};
         }
         buffers_used = 0;
-        rd_idx = size_t( -1 );
+        capacity = 0;
+        rd_idx = 0;
+        stride = 0;
+        pt = motor::graphics::primitive_type::undefined;
     }
 };
 motor_typedef( so_data );
