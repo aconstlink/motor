@@ -55,6 +55,7 @@ struct feedback_data
 
         // transform feedback object ids
         GLuint tfid = GLuint( -1 );
+        bool_t captured = false;
     };
     buffer _buffers[ 2 ];
     size_t num_buffer_sets = 0; // Configured sets, independent of the output streams.
@@ -168,6 +169,7 @@ struct geo_data
     GLuint vb_id = GLuint( -1 );
     GLuint ib_id = GLuint( -1 );
 
+    bool_t gpu_vertices = false;
     size_t num_elements_vb = 0;
     size_t num_elements_ib = 0;
 
@@ -225,6 +227,7 @@ struct geo_data
     {
         elements.clear();
         ib_elem_sib = 0;
+        gpu_vertices = false;
         stride = 0;
 
         if( vb_id != GLuint( -1 ) )

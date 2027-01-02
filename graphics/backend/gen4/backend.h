@@ -58,6 +58,30 @@ namespace motor
                 };
                 motor_typedef( render_detail ) ;
 
+                // Offsets and count are in vertices of stream zero. The caller must
+                // know how many vertices were written. Capacity is only an upper bound.
+                struct copy_detail
+                {
+                    size_t src_start = 0 ;
+                    size_t dst_start = 0 ;
+                    size_t num_elems = 0 ;
+
+                    bool_t valid( motor::graphics::streamout_object_cref_t src,
+                        motor::graphics::geometry_object_cref_t dst ) const noexcept
+                    {
+                        if( !src.num_buffers() || !dst.valid_gpu_vertices() ) return false ;
+                        if( src_start > src.size() || num_elems > src.size() - src_start ||
+                            dst_start > dst.gpu_vertex_capacity() ||
+                            num_elems > dst.gpu_vertex_capacity() - dst_start ) return false ;
+
+                        auto const & from = src.get_buffer( 0 ) ;
+                        auto const & to = dst.vertex_buffer() ;
+                        // Equal strides alone do not guarantee matching semantics or formats.
+                        return from.has_same_layout( to ) && src.size() <= size_t( -1 ) / to.get_layout_sib() ;
+                    }
+                };
+                motor_typedef( copy_detail ) ;
+
                 enum class pop_type
                 {
                     render_state
@@ -95,6 +119,12 @@ namespace motor
                 virtual motor::graphics::result update( motor::graphics::array_object_mtr_t ) noexcept = 0 ;
                 virtual motor::graphics::result update( motor::graphics::streamout_object_mtr_t ) noexcept = 0 ;
                 virtual motor::graphics::result update( motor::graphics::image_object_mtr_t ) noexcept = 0 ;
+
+                virtual motor::graphics::result copy_streamout( motor::graphics::streamout_object_mtr_t,
+                    motor::graphics::geometry_object_mtr_t, copy_detail_cref_t ) noexcept
+                {
+                    return motor::graphics::result::failed ;
+                }
 
                 virtual motor::graphics::result use( motor::graphics::framebuffer_object_mtr_t ) noexcept = 0 ;
                 virtual motor::graphics::result use( motor::graphics::streamout_object_mtr_t ) noexcept = 0 ;

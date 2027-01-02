@@ -82,6 +82,10 @@ class MOTOR_PLATFORM_API gl4_backend : public motor::graphics::gen4::backend
         motor::graphics::streamout_object_mtr_t ) noexcept override;
     virtual motor::graphics::result update( motor::graphics::image_object_mtr_t ) noexcept override;
 
+    virtual motor::graphics::result copy_streamout( motor::graphics::streamout_object_mtr_t,
+        motor::graphics::geometry_object_mtr_t,
+        motor::graphics::gen4::backend::copy_detail_cref_t ) noexcept override;
+
     virtual motor::graphics::result use( motor::graphics::framebuffer_object_mtr_t ) noexcept;
     virtual motor::graphics::result use( motor::graphics::streamout_object_mtr_t ) noexcept;
     virtual motor::graphics::result unuse(

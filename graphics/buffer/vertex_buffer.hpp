@@ -63,7 +63,7 @@ namespace motor
             {
                 _vertex_layout = rhv._vertex_layout ;
                 this_t::resize( rhv._num_elems ) ;
-                std::memcpy( _data, rhv._data, rhv.get_sib() ) ;
+                if( rhv._num_elems != 0 ) std::memcpy( _data, rhv._data, rhv.get_sib() ) ;
                 return *this ;
             }
 
@@ -192,6 +192,16 @@ namespace motor
             {
                 if( _ut == usage_type::buffer_static )
                     this_t::resize( 0 ) ;
+            }
+
+            bool_t has_same_layout( this_cref_t other ) const noexcept
+            {
+                return std::equal( _vertex_layout.begin(), _vertex_layout.end(),
+                    other._vertex_layout.begin(), other._vertex_layout.end(),
+                    []( data_cref_t a, data_cref_t b )
+                    {
+                        return a.va == b.va && a.type == b.type && a.type_struct == b.type_struct ;
+                    } ) ;
             }
 
             size_t get_num_layout_elements( void_t ) const noexcept { return _vertex_layout.size() ; }
