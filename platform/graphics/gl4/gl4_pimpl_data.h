@@ -57,6 +57,7 @@ struct feedback_data
         GLuint tfid = GLuint( -1 );
     };
     buffer _buffers[ 2 ];
+    size_t num_buffer_sets = 0; // Configured sets, independent of the output streams.
 
     // if the tf is read and written at the
     // same time, this index is used for ping-ponging
@@ -96,12 +97,12 @@ struct feedback_data
 
     void_t swap_index( void_t ) noexcept
     {
-        _ridx = ( _ridx + 1 ) & 1;
+        _ridx = this_t::write_index();
     }
 
     size_t write_index( void_t ) const noexcept
     {
-        return ( _ridx + 1 ) & 1;
+        return num_buffer_sets == 1 ? 0 : ( _ridx + 1 ) & 1;
     }
 
     size_t read_index( void_t ) const noexcept
@@ -128,7 +129,7 @@ struct feedback_data
 
     void_t invalidate( std::string_view const & name ) noexcept
     {
-        for( size_t rw = 0; rw < 2; ++rw )
+        for( size_t rw = 0; rw < num_buffer_sets; ++rw )
         {
             auto & buffer = _buffers[ rw ];
 
@@ -152,7 +153,10 @@ struct feedback_data
                 glDeleteTextures( feedback_data::buffer::max_buffers, buffer.tids );
                 gl4_log_error2( "glDeleteTextures", name.data() );
             }
+            buffer = {};
         }
+        num_buffer_sets = 0;
+        _ridx = 0;
     }
 };
 motor_typedef( feedback_data );
@@ -643,7 +647,6 @@ struct render_data
     {
         // the index into the shader_config::uniforms array
         size_t uniform_id;
-        GLint tex_id[ 2 ]; // streamout object do double buffer
         size_t so_id;      // link into _feedbacks
 
         // pointing into the mem_block

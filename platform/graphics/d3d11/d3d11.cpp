@@ -897,6 +897,9 @@ struct d3d11_backend::pimpl
     size_t construct_streamout( size_t oid, motor::graphics::streamout_object_ref_t obj ) noexcept
     {
         auto sod = _streamouts.access( oid, obj.name() );
+        sod->invalidate( std::nullopt );
+        sod->num_buffer_sets = obj.num_buffer_sets();
+        sod->capacity = obj.size();
 
         // capture the vertex layout for stream out
         if( obj.num_buffers() > 0 )
@@ -930,7 +933,7 @@ struct d3d11_backend::pimpl
                     bd.BindFlags = D3D11_BIND_STREAM_OUTPUT | D3D11_BIND_VERTEX_BUFFER |
                                    D3D10_BIND_SHADER_RESOURCE;
 
-                    for( size_t j = 0; j < 2; ++j )
+                    for( size_t j = 0; j < sod->num_buffer_sets; ++j )
                     {
                         auto & b = sod->_ping_pong[ j ].buffers[ i ].invalidate();
 
@@ -955,7 +958,7 @@ struct d3d11_backend::pimpl
                     res_desc.Buffer.NumElements =
                         UINT( obj.size() * obj.get_buffer( i ).get_num_layout_elements() );
 
-                    for( size_t j = 0; j < 2; ++j )
+                    for( size_t j = 0; j < sod->num_buffer_sets; ++j )
                     {
                         auto & b = sod->_ping_pong[ j ].buffers[ i ];
                         auto & v = sod->_ping_pong[ j ].views[ i ].invalidate();
@@ -979,7 +982,7 @@ struct d3d11_backend::pimpl
             qd.Query = D3D11_QUERY_SO_STATISTICS;
             qd.MiscFlags = 0;
 
-            for( size_t j = 0; j < 2; ++j )
+            for( size_t j = 0; j < sod->num_buffer_sets; ++j )
             {
                 HRESULT const hr = _ctx->dev()->CreateQuery( &qd, sod->_ping_pong[ j ].query );
                 motor::log::global_t::error(
@@ -1006,32 +1009,18 @@ struct d3d11_backend::pimpl
     {
         if( auto sod = _streamouts.access( oid ); sod )
         {
-            if( sod->buffers_used != obj.num_buffers() )
+            if( sod->num_buffer_sets != obj.num_buffer_sets() )
             {
-                this_t::construct_streamout( oid, obj );
-                return true;
+                d3d11_log_errorv( "Changing streamout buffering requires configure: %s",
+                    sod.name().c_str() );
+                return false;
             }
 
-            obj.for_each( [ & ]( size_t const i, motor::graphics::vertex_buffer_cref_t vb )
+            // Recreate the views together with the buffers when growing the stream.
+            if( sod->buffers_used != obj.num_buffers() || sod->capacity < obj.size() )
             {
-                if( i >= d3d11_pimpl_data::so_data_t::max_buffers ) return;
-
-                size_t const byte_width = obj.size() * obj.get_buffer( i ).get_layout_sib();
-
-                for( size_t pp = 0; pp < 2; ++pp )
-                {
-                    D3D11_BUFFER_DESC bd;
-                    sod->_ping_pong[ pp ].buffers[ i ]->GetDesc( &bd );
-
-                    if( byte_width <= bd.ByteWidth ) continue;
-                    bd.ByteWidth = UINT( byte_width );
-
-                    auto & b = sod->_ping_pong[ pp ].buffers[ i ].invalidate();
-                    HRESULT const hr = _ctx->dev()->CreateBuffer( &bd, NULL, b );
-                    motor::log::global_t::error( FAILED( hr ),
-                        d3d11_backend_log( "CreateBuffer - D3D11_BIND_STREAM_OUTPUT" ) );
-                }
-            } );
+                this_t::construct_streamout( oid, obj );
+            }
             return true;
         }
         return false;
@@ -3348,7 +3337,32 @@ struct d3d11_backend::pimpl
             return false;
         }
 
+        // A single set cannot serve as input to its own capture.
+        using stage = d3d11_pimpl_data::render_data_t::varset_to_idx_data::indices;
+        auto const & mapping = rd->varset_to_idx[ varset_id ];
+        if( auto active = _streamouts.access( _cur_streamout_active );
+            active && active->num_buffer_sets == 1 )
+        {
+            auto const reads_active = [ & ]( stage const s, auto const & inputs )
+            {
+                for( size_t i = mapping.buffers_so_begin[ s ]; i < mapping.buffers_so_end[ s ]; ++i )
+                    if( inputs[ i ].id == _cur_streamout_active ) return true;
+                return false;
+            };
+            if( ( ( feed_from_so || use_streamout_count ) && !rd->so_ids.empty() &&
+                    rd->so_ids[ 0 ] == _cur_streamout_active ) ||
+                reads_active( stage::vertex_shader, rd->var_sets_buffers_so_vs ) ||
+                reads_active( stage::geometry_shader, rd->var_sets_buffers_so_gs ) ||
+                reads_active( stage::pixel_shader, rd->var_sets_buffers_so_ps ) )
+            {
+                d3d11_log_errorv( "Cannot read single-buffered streamout during capture: %s",
+                    active.name().c_str() );
+                return false;
+            }
+        }
+
         ID3D11DeviceContext * ctx = _ctx->ctx();
+        bool_t unbind_single = false;
 
         {
             if( shd->vs == nullptr )
@@ -3410,6 +3424,7 @@ struct d3d11_backend::pimpl
 
                     if( auto hnd = streamout_datas_t::handle_t( buf.id, _streamouts ); hnd )
                     {
+                        unbind_single |= hnd->num_buffer_sets == 1;
                         auto & ppb = hnd->read_buffer();
                         ctx->VSSetShaderResources( buf.slot, 1, ppb.views[ 0 ] );
                     }
@@ -3461,6 +3476,7 @@ struct d3d11_backend::pimpl
 
                     if( auto hnd = streamout_datas_t::handle_t( buf.id, _streamouts ); hnd )
                     {
+                        unbind_single |= hnd->num_buffer_sets == 1;
                         auto & ppb = hnd->read_buffer();
                         ctx->GSSetShaderResources( buf.slot, 1, ppb.views[ 0 ] );
                     }
@@ -3557,6 +3573,12 @@ struct d3d11_backend::pimpl
                     ctx->IASetInputLayout( rd->vertex_layout_so );
 
                     ctx->DrawAuto();
+                    if( sod->num_buffer_sets == 1 )
+                    {
+                        ID3D11Buffer * empty = nullptr;
+                        UINT const zero = 0;
+                        ctx->IASetVertexBuffers( 0, 1, &empty, &zero, &zero );
+                    }
                 }
             }
 
@@ -3662,6 +3684,18 @@ struct d3d11_backend::pimpl
                 }
             } );
 #endif
+        }
+
+        // Release input bindings before the same resource becomes an SO target again.
+        if( unbind_single )
+        {
+            ID3D11ShaderResourceView * empty = nullptr;
+            for( size_t i = mapping.buffers_so_begin[ stage::vertex_shader ];
+                i < mapping.buffers_so_end[ stage::vertex_shader ]; ++i )
+                ctx->VSSetShaderResources( rd->var_sets_buffers_so_vs[ i ].slot, 1, &empty );
+            for( size_t i = mapping.buffers_so_begin[ stage::geometry_shader ];
+                i < mapping.buffers_so_end[ stage::geometry_shader ]; ++i )
+                ctx->GSSetShaderResources( rd->var_sets_buffers_so_gs[ i ].slot, 1, &empty );
         }
 
         // SECTION: UNBIND pixel shader variables
