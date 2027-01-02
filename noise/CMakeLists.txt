@@ -11,6 +11,7 @@ set( SOURCES ${SOURCES}
     "permutation_table.cpp"    
 
     "method/inoise.h"
+    "method/lattice_coordinate.hpp"
     "method/fbm.hpp"
     "method/value_noise.h"
     "method/value_noise.cpp"
