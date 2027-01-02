@@ -164,53 +164,30 @@ class irc_parser
         {
             for( auto & line : _lines )
             {
-                if( line.irc_message[ 0 ] != '@' ) continue;
-
-                auto const & ircm = line.irc_message;
+                auto & ircm = line.irc_message;
+                if( ircm.empty() || ircm.front() != '@' ) continue;
 
                 size_t start = 1;
                 while( true )
                 {
-                    size_t const pos = ircm.find_first_of( ';', start );
-                    if( pos != std::string::npos )
+                    size_t const end = ircm.find_first_of( "; ", start );
+                    if( end == motor::string_t::npos ) break;
+
+                    auto const tag = ircm.substr( start, end - start );
+                    size_t const equals = tag.find( '=' );
+                    if( equals != motor::string_t::npos )
                     {
-                        motor::string_t const prop = ircm.substr( start, pos - start );
-                        {
-                            size_t const inner_pos = prop.find_first_of( '=', 0 );
-                            if( inner_pos != std::string::npos )
-                            {
-                                motor::string_t const key = prop.substr( 0, inner_pos );
-                                motor::string_t const value =
-                                    prop.substr( inner_pos + 1, prop.size() - ( inner_pos + 1 ) );
-                                line.tags[ key ] = value;
-                            }
-                        }
-                        start = pos + 1;
-                        continue;
+                        line.tags[ tag.substr( 0, equals ) ] = tag.substr( equals + 1 );
                     }
 
-                    // last one
+                    // The first space ends the tag list. Later semicolons belong to the message.
+                    if( ircm[ end ] == ' ' )
                     {
-                        motor::string_t const prop = ircm.substr( start, ircm.size() - start );
-                        size_t const inner_beg = prop.find_first_of( '=', 0 );
-                        size_t const inner_end = prop.find_first_of( ' ', 0 );
-
-                        if( inner_beg != std::string::npos && inner_end != std::string::npos )
-                        {
-                            motor::string_t const key = prop.substr( 0, inner_beg );
-                            motor::string_t const value =
-                                prop.substr( inner_beg + 1, inner_end - ( inner_beg + 1 ) );
-                            line.tags[ key ] = value;
-                        }
-
-                        if( inner_end != std::string::npos )
-                        {
-                            line.irc_message =
-                                prop.substr( inner_end + 1, prop.size() - ( inner_end + 1 ) );
-                        }
-
+                        ircm.erase( 0, end + 1 );
                         break;
                     }
+
+                    start = end + 1;
                 }
             }
         }
@@ -249,18 +226,29 @@ class irc_parser
 
         // STAGE 3 : parse command
         {
-            motor::vector< motor::string_t > tokens;
             for( auto & line : _lines )
             {
                 auto const & ircm = line.irc_message;
+                size_t const name_end = ircm.find( ' ' );
+                if( name_end == motor::string_t::npos ) continue;
 
-                size_t const double_end = ircm.find_first_of( ':', 1 );
+                auto const name = ircm.substr( 0, name_end );
+                size_t const trailing = ircm.find( " :", name_end );
+                if( trailing != motor::string_t::npos )
+                {
+                    line.com = { name, ircm.substr( trailing + 2 ) };
+                    continue;
+                }
 
-                if( double_end == std::string::npos ) continue;
+                // JOIN and PART can carry just a channel without a trailing parameter.
+                auto const cmd = from_string( name );
+                if( cmd != irc_command::join && cmd != irc_command::part ) continue;
 
-                auto com = ircm.substr( 0, ircm.substr( 0, double_end ).find_first_of( ' ' ) );
+                size_t const channel = ircm.find_first_not_of( ' ', name_end );
+                if( channel == motor::string_t::npos ) continue;
 
-                line.com = { com, ircm.substr( double_end + 1, ircm.size() - ( double_end + 1 ) ) };
+                size_t const end = ircm.find( ' ', channel );
+                line.com = { name, ircm.substr( channel, end - channel ) };
             }
         }
 
