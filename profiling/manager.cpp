@@ -1,207 +1,217 @@
 // SPDX-FileCopyrightText: 2023-2026 Alex Link
 // SPDX-License-Identifier: MIT
 
-
 #include "manager.h"
 
-using namespace motor::profiling ;
+#include <algorithm>
+#include <cassert>
 
-size_t motor::profiling::manager::_probe_id = size_t( -1 ) ;
-std::mutex motor::profiling::manager::_mtx_probe_id ;
-motor::profiling::manager::per_probe_id_datas_t motor::profiling::manager::_per_probe_id_datas( 1000 ) ;
+using namespace motor::profiling;
+
+size_t motor::profiling::manager::_probe_id = size_t( -1 );
+std::mutex motor::profiling::manager::_mtx_probe_id;
+motor::profiling::manager::per_probe_id_datas_t motor::profiling::manager::_per_probe_id_datas(
+    1000 );
 
 //************************************************************
-manager::manager( void_t ) noexcept 
-{}
+manager::manager( void_t ) noexcept {}
 
 //************************************************************
 manager::manager( this_rref_t rhv ) noexcept
 {
-    _pt_stacks = std::move( rhv._pt_stacks ) ;
-    _data_points[ 0 ] = std::move( rhv._data_points[ 0 ] ) ;
-    _data_points[ 1 ] = std::move( rhv._data_points[ 1 ] ) ;
+    _pt_stacks = std::move( rhv._pt_stacks );
+    _data_points[ 0 ] = std::move( rhv._data_points[ 0 ] );
+    _data_points[ 1 ] = std::move( rhv._data_points[ 1 ] );
 
-    _probes = std::move( rhv._probes ) ;
+    _probes = std::move( rhv._probes );
 }
 
 //************************************************************
-manager::~manager( void_t ) noexcept
-{}
+manager::~manager( void_t ) noexcept {}
 
 //************************************************************
-size_t manager::gen_id( char_cptr_t cat, char_cptr_t name ) noexcept
+size_t manager::gen_id(
+    char_cptr_t const cat, char_cptr_t const name, probe_type const type ) noexcept
 {
-    std::lock_guard< std::mutex > lk( _mtx_probe_id ) ;
-    
-    size_t const id = ++_probe_id ;
-    if ( id >= _per_probe_id_datas.size() )
+    std::lock_guard< std::mutex > lk( _mtx_probe_id );
+
+    size_t const id = ++_probe_id;
+    if( id >= _per_probe_id_datas.size() )
     {
-        _per_probe_id_datas.resize( _per_probe_id_datas.size() + 1000 ) ;
+        _per_probe_id_datas.resize( _per_probe_id_datas.size() + 1000 );
     }
 
-    _per_probe_id_datas[ id ] = this_t::per_probe_id_data { cat, name }  ;
+    _per_probe_id_datas[ id ] = this_t::per_probe_id_data{ cat, name, type };
 
-    return id ;
+    return id;
 }
 
 //************************************************************
 char_cptr_t manager::get_category( size_t const probe_id ) noexcept
 {
-    assert( probe_id <= _per_probe_id_datas.size() ) ;
-
-    std::lock_guard< std::mutex > lk( _mtx_probe_id ) ;
-    return _per_probe_id_datas[ probe_id ].category ;
+    std::lock_guard< std::mutex > lk( _mtx_probe_id );
+    assert( probe_id < _per_probe_id_datas.size() && probe_id <= _probe_id );
+    return _per_probe_id_datas[ probe_id ].category;
 }
 
 //************************************************************
 char_cptr_t manager::get_name( size_t const probe_id ) noexcept
 {
-    assert( probe_id <= _per_probe_id_datas.size() ) ;
+    std::lock_guard< std::mutex > lk( _mtx_probe_id );
+    assert( probe_id < _per_probe_id_datas.size() && probe_id <= _probe_id );
+    return _per_probe_id_datas[ probe_id ].name;
+}
 
-    std::lock_guard< std::mutex > lk( _mtx_probe_id ) ;
-    return _per_probe_id_datas[ probe_id ].name ;
+//************************************************************
+probe_type manager::get_type( size_t const probe_id ) noexcept
+{
+    std::lock_guard< std::mutex > lk( _mtx_probe_id );
+    assert( probe_id < _per_probe_id_datas.size() && probe_id <= _probe_id );
+    return _per_probe_id_datas[ probe_id ].type;
 }
 
 //************************************************************
 size_t manager::begin_probe( size_t const id ) noexcept
 {
-    assert( id <= _probe_id ) ;
+#ifndef NDEBUG
+    {
+        std::lock_guard< std::mutex > lk( _mtx_probe_id );
+        assert( id <= _probe_id );
+    }
+#endif
 
-    auto const tid = std::this_thread::get_id() ;
+    auto const tid = std::this_thread::get_id();
 
-    // prepare for per thread call stack and parent child
-    // function call relation : disabled for now and still not .
-    #if EXPERIMENTAL_PER_THREAD_CLASS_STACK_PROFILING
+// prepare for per thread call stack and parent child
+// function call relation : disabled for now and still not .
+#if EXPERIMENTAL_PER_THREAD_CLASS_STACK_PROFILING
     // place probe id on per thread call stack
     {
-        bool_t found = false ;
+        bool_t found = false;
 
-        std::lock_guard< std::mutex > lk( _mtx_ptt ) ;
+        std::lock_guard< std::mutex > lk( _mtx_ptt );
 
-        for( size_t i=0; i<_pt_stacks.size(); ++i )
+        for( size_t i = 0; i < _pt_stacks.size(); ++i )
         {
-            auto & item = _pt_stacks[i] ;
+            auto & item = _pt_stacks[ i ];
 
             if( item.tid == tid )
             {
-                item.the_stack.push( id ) ;
-                found = true ;
-                break ;
+                item.the_stack.push( id );
+                found = true;
+                break;
             }
         }
 
         if( !found )
         {
             // find a free stack
-            for ( size_t i = 0; i < _pt_stacks.size(); ++i )
+            for( size_t i = 0; i < _pt_stacks.size(); ++i )
             {
-                auto & item = _pt_stacks[i] ;
+                auto & item = _pt_stacks[ i ];
 
-                if ( item.tid == std::thread::id() )
+                if( item.tid == std::thread::id() )
                 {
-                    assert( item.the_stack.size() == 0 ) ;
+                    assert( item.the_stack.size() == 0 );
 
-                    item.tid = tid ;
-                    item.the_stack.push( id ) ;
-                    found = true ;
-                    break ;
+                    item.tid = tid;
+                    item.the_stack.push( id );
+                    found = true;
+                    break;
                 }
             }
 
             if( !found )
             {
-                _pt_stacks.emplace_back( this_t::per_thread_data
-                    {
-                        tid,
-                        this_t::per_thread_data::stack_t::create_with_first_item( id )
-                    } ) ;
+                _pt_stacks.emplace_back( this_t::per_thread_data{
+                    tid, this_t::per_thread_data::stack_t::create_with_first_item( id ) } );
             }
         }
     }
-    #endif
+#endif
 
-    this_t::probe_data pd { true, id, tid,
-        motor::profiling::clock_t::now() } ;
+    std::lock_guard< std::mutex > lk( _mtx_probes );
+    auto iter = std::find_if( _probes.begin(), _probes.end(),
+        [ & ]( this_t::probe_data const & d ) { return d.used == false; } );
 
-    std::lock_guard< std::mutex > lk( _mtx_probes ) ;
-    auto iter = std::find_if( _probes.begin(), _probes.end(), [&] ( this_t::probe_data const & d ) 
+    if( iter == _probes.end() )
     {
-        return d.used == false ;
-    } ) ;
-
-    if ( iter == _probes.end() )
-    {
-        iter = _probes.insert( _probes.end(), std::move( pd ) ) ;
-    }
-    else
-    {
-        *iter = std::move( pd ) ;
+        iter = _probes.emplace( _probes.end() );
     }
 
-    return std::distance( _probes.begin(), iter ) ;
+    // Exclude the slot lookup and the wait for the profiler's own mutex.
+    *iter = this_t::probe_data{ true, id, tid, motor::profiling::clock_t::now() };
+    return std::distance( _probes.begin(), iter );
 }
 
 //************************************************************
 void_t manager::end_probe( size_t const idx ) noexcept
 {
-    assert( idx < _probes.size() ) ;
+    auto const end = motor::profiling::clock_t::now();
 
-    this_t::probe_data pd ;
+    this_t::probe_data pd;
 
     // #1 invalidate probe
     {
-        std::lock_guard< std::mutex > lk( _mtx_probes ) ;
-        pd = _probes[ idx ] ;
-        _probes[ idx ].used = false ;
+        std::lock_guard< std::mutex > lk( _mtx_probes );
+        assert( idx < _probes.size() && _probes[ idx ].used );
+        pd = _probes[ idx ];
+        _probes[ idx ].used = false;
     }
 
-    #if EXPERIMENTAL_PER_THREAD_CLASS_STACK_PROFILING
+#if EXPERIMENTAL_PER_THREAD_CLASS_STACK_PROFILING
     // #2 clear thread call stack
     {
-        auto const tid = std::this_thread::get_id() ;
+        auto const tid = std::this_thread::get_id();
 
-        assert( tid == pd.tid ) ;
+        assert( tid == pd.tid );
 
-        std::lock_guard< std::mutex > lk( _mtx_ptt ) ;
-        for ( auto & i : _pt_stacks )
+        std::lock_guard< std::mutex > lk( _mtx_ptt );
+        for( auto & i : _pt_stacks )
         {
-            if( i.tid == tid ) 
+            if( i.tid == tid )
             {
-                assert( i.the_stack.top() == pd.probe_id ) ;
-                i.the_stack.pop() ;
+                assert( i.the_stack.top() == pd.probe_id );
+                i.the_stack.pop();
 
-                if( i.the_stack.size() == 0 )
-                    i.tid = std::thread::id() ;
-                break ;
+                if( i.the_stack.size() == 0 ) i.tid = std::thread::id();
+                break;
             }
         }
     }
-    #endif
+#endif
 
-    // #3 place data point
-    auto dur = motor::profiling::clock_t::now() - pd.tp ;
-    
-    // place data point
-    {
-        std::lock_guard< std::mutex > lk( _mtx_dp ) ;
+    auto const dur = std::chrono::duration_cast< std::chrono::nanoseconds >( end - pd.tp );
 
-        auto & dps = _data_points[ this_t::dp_widx() ] ;
+    this_t::append( { pd.probe_id, dur, pd.tp, pd.tid } );
+}
 
-        if( dps.capacity() == dps.size() ) dps.reserve( dps.size() + 1000 ) ;
-        dps.emplace_back( this_t::data_point_t { pd.probe_id, dur } ) ;
-    }
+//************************************************************
+void_t manager::mark( size_t const id ) noexcept
+{
+    // An instant needs neither a live probe slot nor a matching end event.
+    this_t::append( { id, {}, motor::profiling::clock_t::now(), std::this_thread::get_id() } );
+}
+
+//************************************************************
+void_t manager::append( data_point_cref_t point ) noexcept
+{
+    std::lock_guard< std::mutex > lk( _mtx_dp );
+    auto & dps = _data_points[ this_t::dp_widx() ];
+
+    if( dps.capacity() == dps.size() ) dps.reserve( dps.size() + 1000 );
+    dps.push_back( point );
 }
 
 //************************************************************
 manager::data_points_cref_t manager::swap_and_clear( void_t ) noexcept
 {
-    _data_points[ _dp_ridx ].clear() ;
+    _data_points[ _dp_ridx ].clear();
 
     {
-        std::lock_guard< std::mutex > lk( _mtx_dp ) ;
-        this_t::swap_data_points() ;
-
+        std::lock_guard< std::mutex > lk( _mtx_dp );
+        this_t::swap_data_points();
     }
 
-    return _data_points[ _dp_ridx ] ;
+    return _data_points[ _dp_ridx ];
 }
