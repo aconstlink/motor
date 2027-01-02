@@ -23,6 +23,9 @@ class MOTOR_PLATFORM_API d3d11_backend : public motor::graphics::gen4::backend
 
     motor::platform::d3d11::rendering_context_ptr_t _context = nullptr;
 
+    motor::graphics::result query_streamout_count(
+        motor::graphics::gen4::backend::streamout_capture_ref_t, uint64_t & ) noexcept override;
+
     struct prepare_draw
     {
         bool_t ready;

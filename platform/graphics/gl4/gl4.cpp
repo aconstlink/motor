@@ -69,6 +69,7 @@ struct gl4_backend::pimpl
     motor::platform::opengl::rendering_context_mtr_t _shd_ctx;
 
     size_t _tf_active_id = size_t( -1 );
+    uint64_t _capture_serial = 0;
 
     size_t _bid = size_t( -1 );
 
@@ -157,6 +158,7 @@ struct gl4_backend::pimpl
         render_states = std::move( rhv.render_states );
         _ctx = motor::move( rhv._ctx );
         _tf_active_id = rhv._tf_active_id;
+        _capture_serial = rhv._capture_serial;
         _bid = rhv._bid;
     }
 
@@ -1881,9 +1883,11 @@ struct gl4_backend::pimpl
             fbd->invalidate( fbd.name() );
         }
         fbd->num_buffer_sets = obj.num_buffer_sets();
+        fbd->empty_capture = false;
         for( size_t rw = 0; rw < fbd->num_buffer_sets; ++rw )
         {
             auto & buffer = fbd->_buffers[ rw ];
+            buffer.serial = 0;
 
             for( size_t i = 0; i < req_buffers; ++i )
             {
@@ -2016,7 +2020,8 @@ struct gl4_backend::pimpl
                         glBufferData( GL_TRANSFORM_FEEDBACK_BUFFER, sib, nullptr, GL_DYNAMIC_DRAW );
                         if( gl4_log_error3( "glBufferData", obj ) ) continue;
                         buffer.sibs[ i ] = sib;
-                        buffer.captured = false;
+                        buffer.serial = 0;
+                        data.empty_capture = false;
                     }
 
                     // do texture
@@ -2086,6 +2091,10 @@ struct gl4_backend::pimpl
     //****************************************************************************************
     void_t unuse_transform_feedback( void_t ) noexcept
     {
+        // A draw clears the active id itself. A use/unuse pair without a draw
+        // wrote zero primitives and must not expose the previous capture.
+        if( _tf_active_id != size_t( -1 ) )
+            if( auto fbd = _feedbacks.access( _tf_active_id ); fbd ) fbd->empty_capture = true;
         _tf_active_id = size_t( -1 );
     }
 
@@ -2097,6 +2106,8 @@ struct gl4_backend::pimpl
         {
             auto const wrt_idx = fbd->write_index();
             auto & buffer = fbd->_buffers[ wrt_idx ];
+            fbd->empty_capture = false;
+            buffer.serial = 0;
 
             // EITHER just set prim type what was used for rendering.
             // OR use for overwriting the primitive type on render
@@ -2138,22 +2149,23 @@ struct gl4_backend::pimpl
     {
         if( _tf_active_id == size_t( -1 ) ) return;
 
-        {
-            glEndTransformFeedback();
-            gl4_log_error( "glEndTransformFeedback" );
-        }
-
-        // query written primitives
-        {
-            glEndQuery( GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN );
-            gl4_log_error( "glEndQuery : GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN" );
-        }
+        glEndTransformFeedback();
+        glEndQuery( GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN );
+        // A failed capture cannot supply a valid count, including in release builds.
+        auto const error = glGetError();
+        if( error != GL_NO_ERROR )
+            motor::log::global::error< 1024 >(
+                "[gl4] : ending transform feedback failed: %s", motor::ogl::to_string( error ) );
 
         // swap the indices of the ping-pong buffers
         if( auto fbd = feedbacks_t::handle_t( _tf_active_id, _feedbacks ); fbd )
         {
             fbd->swap_index();
-            fbd->read_buffer().captured = true;
+            if( error == GL_NO_ERROR )
+            {
+                if( ++_capture_serial == 0 ) ++_capture_serial;
+                fbd->read_buffer().serial = _capture_serial;
+            }
         }
 
 // I believe this is for testing purposes.
@@ -3565,6 +3577,41 @@ motor::graphics::result gl4_backend::update( motor::graphics::image_object_mtr_t
 }
 
 //*******************************************************************************************
+motor::graphics::result gl4_backend::query_streamout_count(
+    motor::graphics::gen4::backend::streamout_capture_ref_t capture, uint64_t & written ) noexcept
+{
+    using result = motor::graphics::result;
+    auto feedback = _pimpl->_feedbacks.access( capture.oid );
+    if( !feedback || _pimpl->_tf_active_id == capture.oid ) return result::failed;
+
+    // Pin the original set and generation even when ping-pong switches the read side.
+    if( capture.serial == 0 )
+    {
+        if( feedback->empty_capture )
+        {
+            written = 0;
+            return result::ok;
+        }
+        capture.slot = feedback->read_index();
+        capture.serial = feedback->read_buffer().serial;
+    }
+    if( capture.serial == 0 || capture.slot >= feedback->num_buffer_sets ) return result::failed;
+    auto const & buffer = feedback->_buffers[ capture.slot ];
+    if( buffer.serial != capture.serial || buffer.qid == GLuint( -1 ) ) return result::failed;
+
+    GLuint available = GL_FALSE;
+    glGetQueryObjectuiv( buffer.qid, GL_QUERY_RESULT_AVAILABLE, &available );
+    if( glGetError() != GL_NO_ERROR ) return result::failed;
+    if( available == GL_FALSE ) return result::in_transit;
+
+    GLuint64 count = 0;
+    glGetQueryObjectui64v( buffer.qid, GL_QUERY_RESULT, &count );
+    if( glGetError() != GL_NO_ERROR ) return result::failed;
+    written = count;
+    return result::ok;
+}
+
+//*******************************************************************************************
 motor::graphics::result gl4_backend::copy_streamout( motor::graphics::streamout_object_mtr_t src,
     motor::graphics::geometry_object_mtr_t dst,
     motor::graphics::gen4::backend::copy_detail_cref_t cd ) noexcept
@@ -3588,7 +3635,7 @@ motor::graphics::result gl4_backend::copy_streamout( motor::graphics::streamout_
         src->size() > read.sibs[ 0 ] / stride || geo->num_elements_vb > geo->sib_vb / stride )
         return result::invalid_argument;
     if( cd.num_elems == 0 ) return result::ok;
-    if( !read.captured ) return result::not_prepared;
+    if( feedback->empty_capture || read.serial == 0 ) return result::not_prepared;
 
     glBindBuffer( GL_COPY_READ_BUFFER, read.bids[ 0 ] );
     glBindBuffer( GL_COPY_WRITE_BUFFER, geo->vb_id );
@@ -3894,6 +3941,7 @@ motor::graphics::result gl4_backend::render( motor::graphics::msl_object_mtr_t o
 void_t gl4_backend::render_begin( void_t ) noexcept
 {
     _prepare_draw_idx = size_t( -1 );
+    this->poll_streamout_counts();
     _pimpl->begin_frame();
 }
 
@@ -3907,5 +3955,6 @@ void_t gl4_backend::render_end( void_t ) noexcept
 //*************************************************************************************
 void_t gl4_backend::on_context_destruction( void_t ) noexcept
 {
+    this->cancel_streamout_counts();
     _pimpl->on_context_destruction();
 }

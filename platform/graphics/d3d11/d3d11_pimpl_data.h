@@ -132,15 +132,15 @@ struct so_data
     size_t buffers_used = 0;
     size_t num_buffer_sets = 2;
     size_t capacity = 0;
-    bool_t has_capture = false;
 
-    typedef struct
+    struct buffer_t
     {
         guard< ID3D11Buffer > buffers[ max_buffers ];
         guard< ID3D11ShaderResourceView > views[ max_buffers ];
 
         guard< ID3D11Query > query;
-    } buffer_t;
+        uint64_t serial = 0;
+    };
 
     buffer_t _ping_pong[ 2 ];
 
@@ -190,7 +190,6 @@ struct so_data
 
         num_buffer_sets = rhv.num_buffer_sets;
         capacity = rhv.capacity;
-        has_capture = rhv.has_capture;
         for( size_t b = 0; b < num_buffer_sets; ++b )
         {
             _ping_pong[ b ] = std::move( rhv._ping_pong[ b ] );
@@ -252,7 +251,6 @@ struct so_data
         }
         buffers_used = 0;
         capacity = 0;
-        has_capture = false;
         rd_idx = 0;
         stride = 0;
         pt = motor::graphics::primitive_type::undefined;
