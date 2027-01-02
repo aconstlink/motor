@@ -35,6 +35,7 @@
 #include "gl4_independent.h"
 #include "gl4_pimpl_data.h"
 
+#include <limits>
 #include <tuple>
 
 using namespace motor::platform::gen4;
@@ -1576,9 +1577,14 @@ struct gl4_backend::pimpl
             return false;
         }
 
+        auto const capacity = geoo->gpu_vertex_capacity();
+        if( !is_config && ( capacity != 0 || geod->gpu_vertices ) ) return false;
+
         {
+            geod->gpu_vertices = capacity != 0;
             geod->num_elements_ib = geoo->index_buffer().get_num_elements();
-            geod->num_elements_vb = geoo->vertex_buffer().get_num_elements();
+            geod->num_elements_vb =
+                geod->gpu_vertices ? capacity : geoo->vertex_buffer().get_num_elements();
             geod->ib_elem_sib = 0;
             geod->ib_type = GL_UNSIGNED_INT;
             geod->pt = motor::platform::gl3::convert( geoo->primitive_type() );
@@ -1593,10 +1599,13 @@ struct gl4_backend::pimpl
         // allocate buffer memory
         // what about mapped memory?
         {
-            GLuint const sib = GLuint( geoo->vertex_buffer().get_sib() );
+            size_t const sib = geod->gpu_vertices ? capacity * geod->stride
+                                                : geoo->vertex_buffer().get_sib();
             if( is_config || sib > geod->sib_vb )
             {
-                glBufferData( GL_ARRAY_BUFFER, sib, geoo->vertex_buffer().data(), GL_STATIC_DRAW );
+                glBufferData( GL_ARRAY_BUFFER, GLsizeiptr( sib ),
+                    geod->gpu_vertices ? nullptr : geoo->vertex_buffer().data(),
+                    geod->gpu_vertices ? GL_DYNAMIC_COPY : GL_STATIC_DRAW );
                 if( gl4_log_error( "glBufferData : vertex buffer" ) ) return false;
                 geod->sib_vb = sib;
             }
@@ -2007,6 +2016,7 @@ struct gl4_backend::pimpl
                         glBufferData( GL_TRANSFORM_FEEDBACK_BUFFER, sib, nullptr, GL_DYNAMIC_DRAW );
                         if( gl4_log_error3( "glBufferData", obj ) ) continue;
                         buffer.sibs[ i ] = sib;
+                        buffer.captured = false;
                     }
 
                     // do texture
@@ -2143,6 +2153,7 @@ struct gl4_backend::pimpl
         if( auto fbd = feedbacks_t::handle_t( _tf_active_id, _feedbacks ); fbd )
         {
             fbd->swap_index();
+            fbd->read_buffer().captured = true;
         }
 
 // I believe this is for testing purposes.
@@ -2710,7 +2721,7 @@ struct gl4_backend::pimpl
     //****************************************************************************************
     bool_t render( size_t const id, size_t const geo_idx = 0, bool_t feed_from_tf = false,
         bool_t const use_streamout_count = false, size_t const varset_id = size_t( 0 ),
-        GLsizei const start_element = GLsizei( 0 ), GLsizei const num_elements = GLsizei( -1 ) )
+        size_t const start = 0, size_t const count = size_t( -1 ) )
     {
         MOTOR_PROBE( "Graphics", "[gl4] : render" );
 
@@ -2801,6 +2812,17 @@ struct gl4_backend::pimpl
                 "[gl4] : can not find geometry id %d for %s", gid, rd.name().c_str() );
             return false;
         }
+
+        // GPU-only capacity is not the number of initialized vertices. Require an explicit range.
+        if( gd->gpu_vertices && ( feed_from_tf || use_streamout_count ||
+                start > gd->num_elements_vb || count > gd->num_elements_vb - start ) )
+        {
+            motor::log::global::error< 1024 >(
+                "[gl4] : invalid draw range for GPU geometry [%s]", gd.name().c_str() );
+            return false;
+        }
+        GLsizei const start_element = GLsizei( start );
+        GLsizei const num_elements = GLsizei( count );
 
         // find vao
         {
@@ -3229,6 +3251,14 @@ motor::graphics::result gl4_backend::configure( motor::graphics::msl_object_mtr_
 motor::graphics::result gl4_backend::configure(
     motor::graphics::geometry_object_mtr_t obj ) noexcept
 {
+    if( obj == nullptr ) return motor::graphics::result::invalid_argument;
+    auto const capacity = obj->gpu_vertex_capacity();
+    if( capacity != 0 && ( !obj->valid_gpu_vertices() ||
+            capacity > size_t( ( std::numeric_limits< GLsizei >::max )() ) ||
+            capacity > size_t( ( std::numeric_limits< GLsizeiptr >::max )() ) /
+                obj->vertex_buffer().get_layout_sib() ) )
+        return motor::graphics::result::invalid_argument;
+
     auto [ res, hnd ] = _pimpl->construct_geometry( *obj );
 
     if( !res || !hnd ) return motor::graphics::result::failed;
@@ -3495,10 +3525,10 @@ motor::graphics::result gl4_backend::update( motor::graphics::geometry_object_mt
     }
 
     auto const res = _pimpl->update( obj );
-    if( !res ) 
+    if( !res )
         motor::log::global_t::error<2048>( "[gl4] : update geometry for %s", obj->name().c_str() );
 
-    return motor::graphics::result::ok;
+    return res ? motor::graphics::result::ok : motor::graphics::result::failed;
 }
 
 //*******************************************************************************************
@@ -3532,6 +3562,42 @@ motor::graphics::result gl4_backend::update( motor::graphics::image_object_mtr_t
     }
 
     return motor::graphics::result::ok;
+}
+
+//*******************************************************************************************
+motor::graphics::result gl4_backend::copy_streamout( motor::graphics::streamout_object_mtr_t src,
+    motor::graphics::geometry_object_mtr_t dst,
+    motor::graphics::gen4::backend::copy_detail_cref_t cd ) noexcept
+{
+    using result = motor::graphics::result;
+    if( !src || !dst || !cd.valid( *src, *dst ) ) return result::invalid_argument;
+
+    auto feedback = _pimpl->_feedbacks.access( src->get_oid( this_t::get_bid() ) );
+    auto geo = _pimpl->_geometries.access( dst->get_oid( this_t::get_bid() ) );
+    if( !feedback || !geo || _pimpl->_tf_active_id != size_t( -1 ) ||
+        !geo->gpu_vertices || geo->num_elements_vb != dst->gpu_vertex_capacity() ||
+        feedback->num_buffer_sets != src->num_buffer_sets() )
+        return result::failed;
+
+    // Resolve the read set when the command executes, after the capture swapped sets.
+    auto const & read = feedback->read_buffer();
+    auto source = _pimpl->_geometries.access( read.gids[ 0 ] );
+    size_t const stride = geo->stride;
+    if( !source || stride == 0 || stride != source->stride ||
+        stride != dst->vertex_buffer().get_layout_sib() || read.bids[ 0 ] == geo->vb_id ||
+        src->size() > read.sibs[ 0 ] / stride || geo->num_elements_vb > geo->sib_vb / stride )
+        return result::invalid_argument;
+    if( cd.num_elems == 0 ) return result::ok;
+    if( !read.captured ) return result::not_prepared;
+
+    glBindBuffer( GL_COPY_READ_BUFFER, read.bids[ 0 ] );
+    glBindBuffer( GL_COPY_WRITE_BUFFER, geo->vb_id );
+    glCopyBufferSubData( GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER,
+        GLintptr( cd.src_start * stride ), GLintptr( cd.dst_start * stride ),
+        GLsizeiptr( cd.num_elems * stride ) );
+    glBindBuffer( GL_COPY_READ_BUFFER, 0 );
+    glBindBuffer( GL_COPY_WRITE_BUFFER, 0 );
+    return gl4_log_error( "glCopyBufferSubData" ) ? result::failed : result::ok;
 }
 
 //*******************************************************************************************
@@ -3756,7 +3822,7 @@ motor::graphics::result gl4_backend::render(
     // @todo
     // change per object render states here.
     auto const rendered = _pimpl->render( oid, detail.geo, detail.feed_from_streamout,
-        detail.use_streamout_count, detail.varset, (GLsizei)detail.start, (GLsizei)detail.num_elems );
+        detail.use_streamout_count, detail.varset, detail.start, detail.num_elems );
 
     _prepare_draws[ _prepare_draw_idx ] =
         this_t::prepare_draw{ false, size_t( -1 ), size_t( -1 ), size_t( -1 ) };
@@ -3794,7 +3860,7 @@ motor::graphics::result gl4_backend::render( motor::graphics::render_object_mtr_
     // @todo
     // change per object render states here.
     auto const rendered = _pimpl->render( oid, detail.geo, detail.feed_from_streamout,
-        detail.use_streamout_count, detail.varset, (GLsizei)detail.start, (GLsizei)detail.num_elems );
+        detail.use_streamout_count, detail.varset, detail.start, detail.num_elems );
 
     return rendered ? motor::graphics::result::ok : motor::graphics::result::failed;
 }

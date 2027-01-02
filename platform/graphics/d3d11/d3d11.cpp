@@ -1066,6 +1066,7 @@ struct d3d11_backend::pimpl
             sod->swap();
             _ctx->ctx()->End( sod->read_buffer().query );
             _ctx->ctx()->SOSetTargets( 0, nullptr, nullptr );
+            sod->has_capture = true;
         }
 
         _cur_streamout_active = size_t( -1 );
@@ -1329,7 +1330,11 @@ struct d3d11_backend::pimpl
     {
         auto geod = _geos.access( oid, obj.name() );
 
-        this_t::construct_geo( obj, *geod );
+        if( !this_t::construct_geo( obj, *geod ) )
+        {
+            _geos.invalidate( geod.oid() );
+            return size_t( -1 );
+        }
 
         return geod.oid();
     }
@@ -1339,6 +1344,10 @@ struct d3d11_backend::pimpl
         d3d11_pimpl_data::geo_data_ref_t config ) noexcept
     {
         bool_t res = true;
+
+        auto const capacity = obj.gpu_vertex_capacity();
+        if( capacity != 0 || config.gpu_vertex_capacity != 0 )
+            config.invalidate( std::nullopt );
 
         config.pt = obj.primitive_type();
 
@@ -1357,6 +1366,19 @@ struct d3d11_backend::pimpl
             } );
 
             config.stride = UINT( obj.vertex_buffer().get_layout_sib() );
+
+            // GPU-only geometry has no initial data, CPU mirror or index buffer.
+            if( capacity != 0 )
+            {
+                D3D11_BUFFER_DESC bd = {};
+                bd.Usage = D3D11_USAGE_DEFAULT;
+                bd.ByteWidth = UINT( capacity * config.stride );
+                bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+                if( FAILED( _ctx->dev()->CreateBuffer( &bd, nullptr, config.vb ) ) )
+                    return false;
+                config.gpu_vertex_capacity = capacity;
+                return true;
+            }
 
             // = number of vertices * sizeof( vertex )
             // if there are vertices already setup, take the numbers
@@ -1473,6 +1495,7 @@ struct d3d11_backend::pimpl
         auto geod = geometry_datas_t::handle_t( id, _geos );
         if( !geod ) return false;
 
+        if( geod->gpu_vertex_capacity != 0 || geo->gpu_vertex_capacity() != 0 ) return false;
         if( geo->index_buffer().get_num_elements() != 0 && geod->ib == nullptr )
         {
             this_t::construct_geo( *geo, *geod );
@@ -3305,7 +3328,7 @@ struct d3d11_backend::pimpl
     //************************************************************************************************************
     bool_t render( size_t const id, size_t const geo_idx = 0, bool_t feed_from_so = false,
         bool_t use_streamout_count = false, size_t const varset_id = size_t( 0 ),
-        UINT const start_element = UINT( 0 ), UINT const num_elements = UINT( -1 ) )
+        size_t const start = 0, size_t const count = size_t( -1 ) )
     {
         MOTOR_PROBE( "Graphics", "[d3d11] : render" );
 
@@ -3329,13 +3352,28 @@ struct d3d11_backend::pimpl
 
         if( rd->has_not_variable_set( varset_id ) ) return false;
 
-        if( geo_idx >= rd->geo_ids.size() && !feed_from_so )
+        if( geo_idx >= rd->geo_ids.size() && ( !feed_from_so || rd->so_ids.empty() ) )
         {
             motor::log::global_t::error( "[d3d11::render] : used geometry idx invalid "
                                          "because exceeds array size for render object : " +
                                          rd.name() );
             return false;
         }
+
+        // A copy target has capacity, but no implicit draw count.
+        bool_t const replay = feed_from_so && !rd->so_ids.empty();
+        auto geod = _geos.access( replay ? size_t( -1 ) : rd->geo_ids[ geo_idx ].id );
+        if( geod && geod->gpu_vertex_capacity != 0 )
+        {
+            auto const capacity = geod->gpu_vertex_capacity;
+            if( use_streamout_count || start > capacity || count > capacity - start )
+            {
+                d3d11_log_errorv( "Invalid GPU vertex range for %s", geod.name().c_str() );
+                return false;
+            }
+        }
+        UINT const start_element = UINT( start );
+        UINT const num_elements = UINT( count );
 
         // A single set cannot serve as input to its own capture.
         using stage = d3d11_pimpl_data::render_data_t::varset_to_idx_data::indices;
@@ -3586,8 +3624,7 @@ struct d3d11_backend::pimpl
             // primitives using DrawAuto
             else
             {
-                if( auto geod = geometry_datas_t::handle_t( rd->geo_ids[ geo_idx ].id, _geos );
-                    geod )
+                if( geod )
                 {
                     UINT const stride = geod->stride;
                     UINT const offset = 0;
@@ -3610,7 +3647,7 @@ struct d3d11_backend::pimpl
         else // feed from geometry path
         {
 #if 1
-            if( auto geod = geometry_datas_t::handle_t( rd->geo_ids[ geo_idx ].id, _geos ); geod )
+            if( geod )
             {
 #if 1
                 if( auto sod = streamout_datas_t::handle_t( _cur_streamout_active, _streamouts );
@@ -3911,8 +3948,16 @@ motor::graphics::result d3d11_backend::configure(
         return motor::graphics::result::invalid_argument;
     }
 
+    auto const capacity = obj->gpu_vertex_capacity();
+    if( capacity != 0 &&
+        ( !obj->valid_gpu_vertices() ||
+            capacity > UINT( -1 ) / obj->vertex_buffer().get_layout_sib() ) )
+        return motor::graphics::result::invalid_argument;
+
     size_t const oid = obj->set_oid(
         this_t::get_bid(), _pimpl->construct_geo( obj->get_oid( this_t::get_bid() ), *obj ) );
+    if( oid == size_t( -1 ) ) return motor::graphics::result::failed;
+    if( capacity != 0 ) return motor::graphics::result::ok;
 
     {
         auto const res = _pimpl->update( oid, obj );
@@ -4195,7 +4240,7 @@ motor::graphics::result d3d11_backend::update( motor::graphics::geometry_object_
     auto const res = _pimpl->update( oid, obj );
     motor::log::global_t::error( !res, d3d11_backend_log( "update geometry" ) );
 
-    return motor::graphics::result::ok;
+    return res ? motor::graphics::result::ok : motor::graphics::result::failed;
 }
 
 //************************************************************************************************************
@@ -4295,6 +4340,37 @@ motor::graphics::result d3d11_backend::unuse(
     }
 
     return motor::graphics::result::ok;
+}
+
+//************************************************************************************************************
+motor::graphics::result d3d11_backend::copy_streamout( motor::graphics::streamout_object_mtr_t src,
+    motor::graphics::geometry_object_mtr_t dst,
+    motor::graphics::gen4::backend::copy_detail_cref_t cd ) noexcept
+{
+    using result = motor::graphics::result;
+    if( !src || !dst || !cd.valid( *src, *dst ) ) return result::invalid_argument;
+
+    auto so = _pimpl->_streamouts.access( src->get_oid( this_t::get_bid() ) );
+    auto geo = _pimpl->_geos.access( dst->get_oid( this_t::get_bid() ) );
+    if( !so || !geo || so->buffers_used == 0 || so->read_buffer().buffers[ 0 ] == nullptr ||
+        geo->vb == nullptr || geo->gpu_vertex_capacity != dst->gpu_vertex_capacity() ||
+        so->num_buffer_sets != src->num_buffer_sets() || so->capacity < src->size() )
+        return result::not_prepared;
+
+    auto const stride = dst->vertex_buffer().get_layout_sib();
+    if( stride != so->stride || stride != geo->stride || stride == 0 ||
+        so->capacity > UINT( -1 ) / stride || geo->gpu_vertex_capacity > UINT( -1 ) / stride )
+        return result::invalid_argument;
+    if( cd.num_elems == 0 ) return result::ok;
+    if( !so->has_capture || _pimpl->_cur_streamout_active != size_t( -1 ) )
+        return result::not_prepared;
+
+    // D3D11 buffer boxes are byte ranges with an exclusive right edge.
+    D3D11_BOX const box = { UINT( cd.src_start * stride ), 0, 0,
+        UINT( ( cd.src_start + cd.num_elems ) * stride ), 1, 1 };
+    _pimpl->_ctx->ctx()->CopySubresourceRegion( geo->vb, 0, UINT( cd.dst_start * stride ),
+        0, 0, so->read_buffer().buffers[ 0 ], 0, &box );
+    return result::ok;
 }
 
 //************************************************************************************************************
@@ -4458,7 +4534,7 @@ motor::graphics::result d3d11_backend::render(
     // render
 
     auto const res = _pimpl->render( oid, detail.geo, detail.feed_from_streamout,
-        detail.use_streamout_count, detail.varset, (UINT)detail.start, (UINT)detail.num_elems );
+        detail.use_streamout_count, detail.varset, detail.start, detail.num_elems );
 
     _prepare_draws[ _prepare_draw_idx ] =
         this_t::prepare_draw{ false, size_t( -1 ), size_t( -1 ), size_t( -1 ) };
@@ -4494,7 +4570,7 @@ motor::graphics::result d3d11_backend::render( motor::graphics::render_object_mt
     // render
     {
         _pimpl->render( oid, detail.geo, detail.feed_from_streamout, detail.use_streamout_count,
-            detail.varset, (UINT)detail.start, (UINT)detail.num_elems );
+            detail.varset, detail.start, detail.num_elems );
     }
 
     return motor::graphics::result::ok;

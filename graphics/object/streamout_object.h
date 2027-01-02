@@ -126,6 +126,7 @@ namespace motor
             }
 
             vertex_buffer_ref_t get_buffer( size_t const i ) noexcept { return _dbs[i] ; }
+            vertex_buffer_cref_t get_buffer( size_t const i ) const noexcept { return _dbs[i] ; }
 
             motor::string_cref_t name( void_t ) const noexcept
             {

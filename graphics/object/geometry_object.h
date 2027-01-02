@@ -25,6 +25,7 @@ namespace motor
             motor::graphics::primitive_type _pt ;
             motor::graphics::vertex_buffer_t _vb ;
             motor::graphics::index_buffer_t _ib ;
+            size_t _gpu_vertex_capacity = 0 ;
 
             motor::string_t _name ;
 
@@ -72,6 +73,7 @@ namespace motor
             geometry_object( this_cref_t rhv ) noexcept : object( rhv ) 
             {
                 _pt = rhv._pt ;
+                _gpu_vertex_capacity = rhv._gpu_vertex_capacity ;
                 _vb = rhv._vb ;
                 _ib = rhv._ib ;
                 _name = rhv._name ;
@@ -80,6 +82,7 @@ namespace motor
             geometry_object( this_rref_t rhv ) noexcept : object( std::move( rhv ) )
             {
                 _pt = rhv._pt ;
+                _gpu_vertex_capacity = rhv._gpu_vertex_capacity ;
                 _vb = std::move( rhv._vb ) ;
                 _ib = std::move( rhv._ib ) ;
                 _name = std::move( rhv._name ) ;
@@ -93,6 +96,7 @@ namespace motor
                 object::operator=( rhv ) ;
 
                 _pt = rhv._pt ;
+                _gpu_vertex_capacity = rhv._gpu_vertex_capacity ;
                 _vb = rhv._vb ;
                 _ib = rhv._ib ;
                 _name = rhv._name ;
@@ -104,6 +108,7 @@ namespace motor
                 object::operator=( std::move( rhv ) ) ;
 
                 _pt = rhv._pt ;
+                _gpu_vertex_capacity = rhv._gpu_vertex_capacity ;
                 _vb = std::move( rhv._vb ) ;
                 _ib = std::move( rhv._ib ) ;
                 _name = std::move( rhv._name ) ;
@@ -115,6 +120,24 @@ namespace motor
             motor::graphics::primitive_type primitive_type( void_t ) const noexcept 
             {
                 return _pt ;
+            }
+
+            // Configure with a layout only. A nonzero capacity reserves GPU storage
+            // without a CPU mirror. Draws must specify the populated vertex range.
+            this_ref_t reserve_gpu_vertices( size_t const capacity ) noexcept
+            {
+                _gpu_vertex_capacity = capacity ;
+                return *this ;
+            }
+
+            size_t gpu_vertex_capacity( void_t ) const noexcept { return _gpu_vertex_capacity ; }
+
+            bool_t valid_gpu_vertices( void_t ) const noexcept
+            {
+                size_t const stride = _vb.get_layout_sib() ;
+                return _gpu_vertex_capacity != 0 && stride != 0 &&
+                    _gpu_vertex_capacity <= size_t( -1 ) / stride &&
+                    _vb.get_num_elements() == 0 && _ib.get_num_elements() == 0 ;
             }
 
             motor::graphics::vertex_buffer_ref_t vertex_buffer( void_t ) noexcept

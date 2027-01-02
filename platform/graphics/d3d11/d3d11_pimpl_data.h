@@ -132,6 +132,7 @@ struct so_data
     size_t buffers_used = 0;
     size_t num_buffer_sets = 2;
     size_t capacity = 0;
+    bool_t has_capture = false;
 
     typedef struct
     {
@@ -189,6 +190,7 @@ struct so_data
 
         num_buffer_sets = rhv.num_buffer_sets;
         capacity = rhv.capacity;
+        has_capture = rhv.has_capture;
         for( size_t b = 0; b < num_buffer_sets; ++b )
         {
             _ping_pong[ b ] = std::move( rhv._ping_pong[ b ] );
@@ -250,6 +252,7 @@ struct so_data
         }
         buffers_used = 0;
         capacity = 0;
+        has_capture = false;
         rd_idx = 0;
         stride = 0;
         pt = motor::graphics::primitive_type::undefined;
@@ -265,6 +268,7 @@ struct geo_data
     void_ptr_t ib_mem = nullptr;
 
     size_t num_elements_vb = 0;
+    size_t gpu_vertex_capacity = 0;
     size_t num_elements_ib = 0;
 
     size_t sib_vb = 0;
@@ -301,6 +305,7 @@ struct geo_data
         motor_move_member_ptr( ib_mem, rhv );
 
         num_elements_vb = rhv.num_elements_vb;
+        gpu_vertex_capacity = rhv.gpu_vertex_capacity;
         num_elements_ib = rhv.num_elements_ib;
 
         sib_vb = rhv.sib_vb;
@@ -321,6 +326,7 @@ struct geo_data
         motor_move_member_ptr( ib_mem, rhv );
 
         num_elements_vb = rhv.num_elements_vb;
+        gpu_vertex_capacity = rhv.gpu_vertex_capacity;
         num_elements_ib = rhv.num_elements_ib;
 
         sib_vb = rhv.sib_vb;
@@ -408,6 +414,7 @@ struct geo_data
         ib_mem = nullptr;
 
         num_elements_vb = 0;
+        gpu_vertex_capacity = 0;
         num_elements_ib = 0;
 
         sib_vb = 0;

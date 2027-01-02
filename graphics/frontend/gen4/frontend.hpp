@@ -9,6 +9,8 @@
 
 #include "../command_status.hpp"
 
+#include <algorithm>
+
 namespace motor
 {
 namespace graphics
@@ -23,6 +25,34 @@ class frontend : public motor::graphics::ifrontend
 
     motor::graphics::render_engine_ptr_t _re;
     motor::graphics::gen4::backend_ptr_t _be;
+
+    // Release normally runs in the update phase, ahead of all draws. Keep releases
+    // of this frame's copy operands ordered after the copy instead.
+    motor::vector< motor::graphics::object_mtr_t > _copy_users;
+
+    bool_t copied_this_frame( motor::graphics::object_mtr_t obj ) const noexcept
+    {
+        return std::find( _copy_users.begin(), _copy_users.end(), obj ) != _copy_users.end();
+    }
+
+    void_t send_release( motor::graphics::object_mtr_t obj,
+        motor::graphics::render_engine_t::command_t command ) noexcept
+    {
+        if( !this_t::copied_this_frame( obj ) )
+        {
+            _re->send_update( std::move( command ) );
+            return;
+        }
+        // Only ready objects can have a pending copy. Cancelling this release
+        // leaves their backend resources intact.
+        command.cancel_funk = [ obj, bid = _be->get_bid(), cancel = std::move( command.cancel_funk ) ]
+        {
+            motor::graphics::object_t::data_manipulator( obj, bid )
+                .change_to_ready( motor::graphics::result::ok );
+            cancel();
+        };
+        _re->send_execute( std::move( command ) );
+    }
 
   public:
 
@@ -39,6 +69,7 @@ class frontend : public motor::graphics::ifrontend
     {
         _re = motor::move( rhv._re );
         _be = motor::move( rhv._be );
+        _copy_users = std::move( rhv._copy_users );
     }
     virtual ~frontend( void_t ) noexcept {}
 
@@ -67,6 +98,7 @@ class frontend : public motor::graphics::ifrontend
     template < typename T >
     bool_t configure( typename motor::core::mtr_borrow< T >::mtr_t o ) noexcept
     {
+        if( this_t::copied_this_frame( o ) ) return false;
         {
             auto const res = motor::graphics::object_t::data_manipulator( o, _be->get_bid() )
                                  .change_to_in_transit();
@@ -99,7 +131,7 @@ class frontend : public motor::graphics::ifrontend
             if( !res ) return false;
         }
 
-        _re->send_update( { [ =, this ]( void_t )
+        this_t::send_release( o, { [ =, this ]( void_t )
         {
             auto const res = _be->release( o );
 
@@ -135,7 +167,7 @@ class frontend : public motor::graphics::ifrontend
             }
         }
 
-        _re->send_update( { [ =, this, mtr = o.mtr() ]( void_t )
+        this_t::send_release( o.mtr(), { [ =, this, mtr = o.mtr() ]( void_t )
         {
             auto const res = _be->release( mtr );
 
@@ -143,13 +175,18 @@ class frontend : public motor::graphics::ifrontend
                 motor::graphics::object_t::data_manipulator( mtr, _be->get_bid() )
                     .change_to_raw( res );
             motor::memory::release_ptr( mtr );
-        } } );
+        }, [ mtr = o.mtr() ]( void_t ) { motor::memory::release_ptr( mtr ); } } );
 
         return true;
     }
 
     this_ref_t update( motor::graphics::geometry_object_borrow_t::mtr_t o ) noexcept
     {
+        if( this_t::copied_this_frame( o ) )
+        {
+            motor::log::global_t::error( "Cannot update geometry with a pending streamout copy" );
+            return *this;
+        }
         _re->send_update( { [ =, this ]( void_t )
         {
             _be->update( o );
@@ -170,6 +207,11 @@ class frontend : public motor::graphics::ifrontend
 
     this_ref_t update( motor::graphics::streamout_object_borrow_t::mtr_t o ) noexcept
     {
+        if( this_t::copied_this_frame( o ) )
+        {
+            motor::log::global_t::error( "Cannot update streamout with a pending streamout copy" );
+            return *this;
+        }
         _re->send_update( { [ =, this ]( void_t )
         {
             _be->update( o );
@@ -186,6 +228,35 @@ class frontend : public motor::graphics::ifrontend
         } } );
 
         return *this;
+    }
+
+    // Both objects must already be configured on this frontend. As for use(),
+    // keep the borrowed objects, their layouts, sizes and buffering mode unchanged
+    // through execution. Issue copy after unuse(streamout), before the next capture.
+    // Success means the request was accepted, not that the GPU has completed it.
+    bool_t copy_streamout( motor::graphics::streamout_object_borrow_t::mtr_t src,
+        motor::graphics::geometry_object_borrow_t::mtr_t dst,
+        motor::graphics::gen4::backend::copy_detail_cref_t cd ) noexcept
+    {
+        if( !src || !dst || !src->is_ready( _be->get_bid() ) || !dst->is_ready( _be->get_bid() ) ||
+            !cd.valid( *src, *dst ) ) return false;
+        if( cd.num_elems == 0 ) return true;
+
+        if( _copy_users.empty() )
+        {
+            // Update runs after recording and before the next frame can be recorded.
+            auto const clear = [ this ]( void_t ) { _copy_users.clear(); };
+            _re->send_update( { clear, clear } );
+        }
+        _copy_users.emplace_back( src );
+        _copy_users.emplace_back( dst );
+        _re->send_execute( { [ be = _be, src, dst, cd ]( void_t )
+        {
+            if( be->copy_streamout( src, dst, cd ) != motor::graphics::result::ok )
+                motor::log::global_t::error< 1024 >( "Streamout copy failed: %s -> %s",
+                    src->name().c_str(), dst->name().c_str() );
+        } } );
+        return true;
     }
 
     this_ref_t use( motor::graphics::framebuffer_object_borrow_t::mtr_t o ) noexcept

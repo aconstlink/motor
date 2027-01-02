@@ -20,7 +20,7 @@ namespace motor
 
         private:
 
-            motor::graphics::type _type ;
+            motor::graphics::type _type = motor::graphics::type::undefined ;
             size_t _num_elems = 0 ;
             void_ptr_t _data = nullptr ;
 
@@ -46,7 +46,7 @@ namespace motor
             {
                 _type = rhv._type ;
                 this_t::resize( rhv._num_elems ) ;
-                std::memcpy( _data, rhv._data, rhv.get_sib() ) ;
+                if( rhv._num_elems != 0 ) std::memcpy( _data, rhv._data, rhv.get_sib() ) ;
                 return *this ;
             }
 
