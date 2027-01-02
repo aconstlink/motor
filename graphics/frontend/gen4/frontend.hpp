@@ -27,23 +27,34 @@ class frontend : public motor::graphics::ifrontend
     motor::graphics::gen4::backend_ptr_t _be;
 
     // Release normally runs in the update phase, ahead of all draws. Keep releases
-    // of this frame's copy operands ordered after the copy instead.
-    motor::vector< motor::graphics::object_mtr_t > _copy_users;
+    // of copy and count operands ordered after this frame's streamout commands.
+    motor::vector< motor::graphics::object_mtr_t > _streamout_users;
 
-    bool_t copied_this_frame( motor::graphics::object_mtr_t obj ) const noexcept
+    bool_t used_by_streamout_command( motor::graphics::object_mtr_t obj ) const noexcept
     {
-        return std::find( _copy_users.begin(), _copy_users.end(), obj ) != _copy_users.end();
+        return std::find( _streamout_users.begin(), _streamout_users.end(), obj ) != _streamout_users.end();
+    }
+
+    void_t track_streamout_user( motor::graphics::object_mtr_t obj ) noexcept
+    {
+        if( _streamout_users.empty() )
+        {
+            // Update runs after recording and before the next frame can be recorded.
+            auto const clear = [ this ]( void_t ) { _streamout_users.clear(); };
+            _re->send_update( { clear, clear } );
+        }
+        _streamout_users.emplace_back( obj );
     }
 
     void_t send_release( motor::graphics::object_mtr_t obj,
         motor::graphics::render_engine_t::command_t command ) noexcept
     {
-        if( !this_t::copied_this_frame( obj ) )
+        if( !this_t::used_by_streamout_command( obj ) )
         {
             _re->send_update( std::move( command ) );
             return;
         }
-        // Only ready objects can have a pending copy. Cancelling this release
+        // Only ready objects can have a pending request. Cancelling this release
         // leaves their backend resources intact.
         command.cancel_funk = [ obj, bid = _be->get_bid(), cancel = std::move( command.cancel_funk ) ]
         {
@@ -69,7 +80,7 @@ class frontend : public motor::graphics::ifrontend
     {
         _re = motor::move( rhv._re );
         _be = motor::move( rhv._be );
-        _copy_users = std::move( rhv._copy_users );
+        _streamout_users = std::move( rhv._streamout_users );
     }
     virtual ~frontend( void_t ) noexcept {}
 
@@ -98,7 +109,7 @@ class frontend : public motor::graphics::ifrontend
     template < typename T >
     bool_t configure( typename motor::core::mtr_borrow< T >::mtr_t o ) noexcept
     {
-        if( this_t::copied_this_frame( o ) ) return false;
+        if( this_t::used_by_streamout_command( o ) ) return false;
         {
             auto const res = motor::graphics::object_t::data_manipulator( o, _be->get_bid() )
                                  .change_to_in_transit();
@@ -182,7 +193,7 @@ class frontend : public motor::graphics::ifrontend
 
     this_ref_t update( motor::graphics::geometry_object_borrow_t::mtr_t o ) noexcept
     {
-        if( this_t::copied_this_frame( o ) )
+        if( this_t::used_by_streamout_command( o ) )
         {
             motor::log::global_t::error( "Cannot update geometry with a pending streamout copy" );
             return *this;
@@ -207,9 +218,9 @@ class frontend : public motor::graphics::ifrontend
 
     this_ref_t update( motor::graphics::streamout_object_borrow_t::mtr_t o ) noexcept
     {
-        if( this_t::copied_this_frame( o ) )
+        if( this_t::used_by_streamout_command( o ) )
         {
-            motor::log::global_t::error( "Cannot update streamout with a pending streamout copy" );
+            motor::log::global_t::error( "Cannot update streamout with a pending copy or count request" );
             return *this;
         }
         _re->send_update( { [ =, this ]( void_t )
@@ -230,6 +241,41 @@ class frontend : public motor::graphics::ifrontend
         return *this;
     }
 
+    // Queue immediately after unuse(streamout), before recording the next capture.
+    // Keep the source reserved until the count (and any dependent copy) is consumed.
+    motor::graphics::gen4::backend::streamout_count_t request_streamout_count(
+        motor::graphics::streamout_object_borrow_t::mtr_t src ) noexcept
+    {
+        backend::streamout_count_t ticket;
+        auto const bid = _be->get_bid();
+        if( !src || !src->is_ready( bid ) ) return ticket;
+
+        this_t::track_streamout_user( src );
+        using state_t = backend::count_state;
+        ticket._state = std::allocate_shared< state_t >(
+            motor::memory::allocator< state_t >( "streamout count" ), src->get_oid( bid ) );
+        std::weak_ptr< state_t > const request = ticket._state;
+        _re->send_execute( { [ be = _be, request ] { be->request_streamout_count( request ); },
+            [ request ]
+            {
+                if( auto state = request.lock() ) state->status.store( result::failed );
+            } } );
+        return ticket;
+    }
+
+    // CPU-only snapshot of the originating capture, independent of the current window.
+    // An empty capture is ok with zero written primitives.
+    // In transit or failed leaves the caller's output unchanged.
+    static motor::graphics::result try_get_streamout_count(
+        backend::streamout_count_cref_t ticket, uint64_t & written ) noexcept
+    {
+        auto const & state = ticket._state;
+        if( !state ) return result::failed;
+        auto const res = state->status.load( std::memory_order_acquire );
+        if( res == result::ok ) written = state->written;
+        return res;
+    }
+
     // Both objects must already be configured on this frontend. As for use(),
     // keep the borrowed objects, their layouts, sizes and buffering mode unchanged
     // through execution. Issue copy after unuse(streamout), before the next capture.
@@ -242,14 +288,8 @@ class frontend : public motor::graphics::ifrontend
             !cd.valid( *src, *dst ) ) return false;
         if( cd.num_elems == 0 ) return true;
 
-        if( _copy_users.empty() )
-        {
-            // Update runs after recording and before the next frame can be recorded.
-            auto const clear = [ this ]( void_t ) { _copy_users.clear(); };
-            _re->send_update( { clear, clear } );
-        }
-        _copy_users.emplace_back( src );
-        _copy_users.emplace_back( dst );
+        this_t::track_streamout_user( src );
+        _streamout_users.emplace_back( dst );
         _re->send_execute( { [ be = _be, src, dst, cd ]( void_t )
         {
             if( be->copy_streamout( src, dst, cd ) != motor::graphics::result::ok )

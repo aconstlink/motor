@@ -55,10 +55,11 @@ struct feedback_data
 
         // transform feedback object ids
         GLuint tfid = GLuint( -1 );
-        bool_t captured = false;
+        uint64_t serial = 0; // Zero until this set holds a completed capture.
     };
     buffer _buffers[ 2 ];
     size_t num_buffer_sets = 0; // Configured sets, independent of the output streams.
+    bool_t empty_capture = false;
 
     // if the tf is read and written at the
     // same time, this index is used for ping-ponging
@@ -157,6 +158,7 @@ struct feedback_data
             buffer = {};
         }
         num_buffer_sets = 0;
+        empty_capture = false;
         _ridx = 0;
     }
 };

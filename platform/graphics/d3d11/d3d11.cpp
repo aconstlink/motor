@@ -55,6 +55,7 @@ struct d3d11_backend::pimpl
 
     streamout_datas_t _streamouts;
     size_t _cur_streamout_active = size_t( -1 );
+    uint64_t _capture_serial = 0;
 
     geometry_datas_t _geos;
     shader_datas_t _shaders;
@@ -135,6 +136,9 @@ struct d3d11_backend::pimpl
         _ctsd->owner = this;
 
         motor_move_member_ptr( _ctx, rhv );
+        _streamouts = std::move( rhv._streamouts );
+        _cur_streamout_active = rhv._cur_streamout_active;
+        _capture_serial = rhv._capture_serial;
         _geos = std::move( rhv._geos );
         _images = std::move( rhv._images );
         _shaders = std::move( rhv._shaders );
@@ -1036,6 +1040,12 @@ struct d3d11_backend::pimpl
         if( auto sod = streamout_datas_t::handle_t( _cur_streamout_active, _streamouts ); sod )
         {
             auto & wrtb = sod->write_buffer();
+            wrtb.serial = 0;
+            if( wrtb.query == nullptr || wrtb.buffers[ 0 ] == nullptr )
+            {
+                _cur_streamout_active = size_t( -1 );
+                return false;
+            }
             _ctx->ctx()->Begin( wrtb.query );
 
             {
@@ -1066,7 +1076,9 @@ struct d3d11_backend::pimpl
             sod->swap();
             _ctx->ctx()->End( sod->read_buffer().query );
             _ctx->ctx()->SOSetTargets( 0, nullptr, nullptr );
-            sod->has_capture = true;
+            // Keep each capture distinct even if a released streamout id is reused.
+            if( ++_capture_serial == 0 ) ++_capture_serial;
+            sod->read_buffer().serial = _capture_serial;
         }
 
         _cur_streamout_active = size_t( -1 );
@@ -4343,6 +4355,33 @@ motor::graphics::result d3d11_backend::unuse(
 }
 
 //************************************************************************************************************
+motor::graphics::result d3d11_backend::query_streamout_count(
+    motor::graphics::gen4::backend::streamout_capture_ref_t capture, uint64_t & written ) noexcept
+{
+    using result = motor::graphics::result;
+    auto so = _pimpl->_streamouts.access( capture.oid );
+    if( !so || capture.oid == _pimpl->_cur_streamout_active ) return result::failed;
+
+    // Pin the query to the original slot, even if ping-pong switches the read side.
+    if( capture.serial == 0 )
+    {
+        capture.slot = so->read_index();
+        capture.serial = so->read_buffer().serial;
+    }
+    if( capture.serial == 0 || capture.slot >= so->num_buffer_sets ) return result::failed;
+    auto & buffer = so->_ping_pong[ capture.slot ];
+    if( buffer.serial != capture.serial || buffer.query == nullptr ) return result::failed;
+
+    D3D11_QUERY_DATA_SO_STATISTICS stats = {};
+    auto const hr = _pimpl->_ctx->ctx()->GetData( buffer.query, &stats,
+        sizeof( stats ), D3D11_ASYNC_GETDATA_DONOTFLUSH );
+    if( hr == S_FALSE ) return result::in_transit;
+    if( hr != S_OK ) return result::failed;
+    written = stats.NumPrimitivesWritten;
+    return result::ok;
+}
+
+//************************************************************************************************************
 motor::graphics::result d3d11_backend::copy_streamout( motor::graphics::streamout_object_mtr_t src,
     motor::graphics::geometry_object_mtr_t dst,
     motor::graphics::gen4::backend::copy_detail_cref_t cd ) noexcept
@@ -4362,7 +4401,7 @@ motor::graphics::result d3d11_backend::copy_streamout( motor::graphics::streamou
         so->capacity > UINT( -1 ) / stride || geo->gpu_vertex_capacity > UINT( -1 ) / stride )
         return result::invalid_argument;
     if( cd.num_elems == 0 ) return result::ok;
-    if( !so->has_capture || _pimpl->_cur_streamout_active != size_t( -1 ) )
+    if( so->read_buffer().serial == 0 || _pimpl->_cur_streamout_active != size_t( -1 ) )
         return result::not_prepared;
 
     // D3D11 buffer boxes are byte ranges with an exclusive right edge.
@@ -4604,6 +4643,7 @@ void_t d3d11_backend::render_begin( void_t ) noexcept
 {
     _prepare_draw_idx = size_t( -1 );
     _pimpl->begin_frame();
+    this->poll_streamout_counts();
 }
 
 //************************************************************************************************************

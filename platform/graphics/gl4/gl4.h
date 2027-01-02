@@ -119,7 +119,8 @@ class MOTOR_PLATFORM_API gl4_backend : public motor::graphics::gen4::backend
 
   private:
 
-    //
+    motor::graphics::result query_streamout_count(
+        motor::graphics::gen4::backend::streamout_capture_ref_t, uint64_t & ) noexcept override;
 };
 motor_typedef( gl4_backend );
 } // namespace gen4

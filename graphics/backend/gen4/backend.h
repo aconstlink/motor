@@ -23,12 +23,17 @@
 #include "../../variable/variable_set.hpp"
 #include "../../state/state_set.h"
 
+#include <atomic>
+#include <cstdint>
+#include <memory>
+
 namespace motor
 {
     namespace graphics
     {
         namespace gen4
         {
+            class frontend ;
             class MOTOR_GRAPHICS_API backend
             {
                 motor_this_typedefs( backend ) ;
@@ -81,6 +86,85 @@ namespace motor
                     }
                 };
                 motor_typedef( copy_detail ) ;
+
+            protected:
+
+                // The first attempt resolves the latest completed capture. Retries must
+                // address that exact set and serial, even if the read set has changed.
+                struct streamout_capture
+                {
+                    size_t oid = size_t( -1 ) ;
+                    size_t slot = size_t( -1 ) ;
+                    uint64_t serial = 0 ;
+                };
+                motor_typedef( streamout_capture ) ;
+
+                virtual motor::graphics::result query_streamout_count(
+                    streamout_capture_ref_t, uint64_t & ) noexcept
+                {
+                    return motor::graphics::result::failed ;
+                }
+
+            private:
+
+                friend class frontend ;
+
+                struct count_state
+                {
+                    streamout_capture_t capture ;
+                    uint64_t written = 0 ;
+                    std::atomic< result > status { result::in_transit } ;
+
+                    explicit count_state( size_t const oid ) noexcept : capture{ oid } {}
+                };
+
+                // Only the context thread touches capture and writes the result. The
+                // release store publishes the count exactly once to application threads.
+                bool_t poll_count( count_state & state ) noexcept
+                {
+                    auto const res = this->query_streamout_count( state.capture, state.written ) ;
+                    if( res == result::in_transit ) return false ;
+                    state.status.store( res, std::memory_order_release ) ;
+                    return true ;
+                }
+
+                motor::vector< std::weak_ptr< count_state > > _pending_counts ;
+
+                void_t request_streamout_count( std::weak_ptr< count_state > const & request ) noexcept
+                {
+                    if( auto state = request.lock(); state && !this_t::poll_count( *state ) )
+                        _pending_counts.emplace_back( request ) ;
+                }
+
+            protected:
+
+                // At most one further attempt per outstanding request and frame.
+                void_t poll_streamout_counts( void_t ) noexcept
+                {
+                    std::erase_if( _pending_counts, [ this ]( auto const & request )
+                    {
+                        auto state = request.lock() ;
+                        return !state || this_t::poll_count( *state ) ;
+                    } ) ;
+                }
+
+                void_t cancel_streamout_counts( void_t ) noexcept
+                {
+                    for( auto const & request : _pending_counts )
+                        if( auto state = request.lock() ) state->status.store( result::failed ) ;
+                    _pending_counts.clear() ;
+                }
+
+            public:
+
+                // A copyable ticket for one capture. Dropping every copy abandons
+                // the request. No streamout object or GPU resource is owned here.
+                class streamout_count
+                {
+                    friend class frontend ;
+                    std::shared_ptr< count_state > _state ;
+                };
+                motor_typedef( streamout_count ) ;
 
                 enum class pop_type
                 {
@@ -158,12 +242,13 @@ namespace motor
 
                 // can override bid. Only use if bid is unique and known
                 backend( size_t const bid ) noexcept : _bid( bid ) {}
-                backend( this_rref_t rhv ) noexcept : _bid( rhv._bid ) 
+                backend( this_rref_t rhv ) noexcept
+                    : _pending_counts( std::move( rhv._pending_counts ) ), _bid( rhv._bid )
                 {
                     rhv._bid = size_t(-1) ;
                 }
 
-                virtual ~backend( void_t ) noexcept {}
+                virtual ~backend( void_t ) noexcept { this_t::cancel_streamout_counts() ; }
 
                 size_t get_bid( void_t ) const noexcept { return _bid ; }
 
